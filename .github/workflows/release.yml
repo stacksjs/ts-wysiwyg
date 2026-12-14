@@ -19,6 +19,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
       - name: Setup Pantry
         uses: home-lang/pantry/packages/action@main
 
@@ -26,7 +31,7 @@ jobs:
         run: bun install
 
       - name: Publish
-        run: pantry publish --npm --access public
+        run: npm publish --provenance --access public
 
       - name: Create GitHub Release
         uses: stacksjs/action-releaser@v1.2.9
