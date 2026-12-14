@@ -31,7 +31,7 @@ jobs:
         run: bun install
 
       - name: Publish
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --loglevel=verbose
 
       - name: Create GitHub Release
         uses: stacksjs/action-releaser@v1.2.9
