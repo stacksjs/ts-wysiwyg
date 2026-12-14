@@ -6,6 +6,7 @@ import type {
   TextAlign,
   ToolbarItemName,
   WysiwygEditorInstance,
+  WysiwygLabels,
 } from '../types'
 import { normalizeUrl } from '../sanitize'
 
@@ -71,6 +72,7 @@ export interface ToolbarConfig {
   fontSizes: readonly number[]
   defaultFontSize: number
   anchorPreview: boolean
+  labels?: WysiwygLabels
   onSaveSelection: () => void
 }
 
@@ -150,16 +152,17 @@ export class WysiwygToolbar {
       }
 
       if (item === 'heading') {
+        const headingLabels = this.config.labels?.heading
         const select = doc.createElement('select')
         select.className = 'wysiwyg-toolbar-select'
-        select.setAttribute('aria-label', 'Text style')
+        select.setAttribute('aria-label', headingLabels?.label || 'Text style')
         select.setAttribute('data-action', 'heading')
         const opts: Array<[BlockType, string]> = [
-          ['p', 'Normal'],
-          ['h1', 'Heading 1'],
-          ['h2', 'Heading 2'],
-          ['h3', 'Heading 3'],
-          ['h4', 'Heading 4'],
+          ['p', headingLabels?.p || 'Normal'],
+          ['h1', headingLabels?.h1 || 'Heading 1'],
+          ['h2', headingLabels?.h2 || 'Heading 2'],
+          ['h3', headingLabels?.h3 || 'Heading 3'],
+          ['h4', headingLabels?.h4 || 'Heading 4'],
         ]
         for (const [val, text] of opts) {
           const opt = doc.createElement('option')
@@ -177,11 +180,17 @@ export class WysiwygToolbar {
       }
 
       if (item === 'align') {
+        const alignLabels = this.config.labels?.align
         const select = doc.createElement('select')
         select.className = 'wysiwyg-toolbar-select'
-        select.setAttribute('aria-label', 'Text alignment')
+        select.setAttribute('aria-label', alignLabels?.label || 'Text alignment')
         select.setAttribute('data-action', 'align')
-        for (const [val, text] of [['left', 'Align left'], ['center', 'Align center'], ['right', 'Align right'], ['justify', 'Justify']] as const) {
+        for (const [val, text] of [
+          ['left', alignLabels?.left || 'Align left'],
+          ['center', alignLabels?.center || 'Align center'],
+          ['right', alignLabels?.right || 'Align right'],
+          ['justify', alignLabels?.justify || 'Justify'],
+        ] as const) {
           const opt = doc.createElement('option')
           opt.value = val
           opt.textContent = text
@@ -197,6 +206,10 @@ export class WysiwygToolbar {
       }
 
       if (item === 'fontSize') {
+        const fsLabels = this.config.labels?.fontSize
+        const decLabel = fsLabels?.decrease || 'Decrease font size'
+        const sizeLabel = fsLabels?.label || 'Font size'
+        const incLabel = fsLabels?.increase || 'Increase font size'
         const group = doc.createElement('div')
         group.className = 'wysiwyg-fontsize-group'
         group.setAttribute('data-fontsize-group', '')
@@ -205,8 +218,8 @@ export class WysiwygToolbar {
         dec.type = 'button'
         dec.className = 'wysiwyg-fontsize-btn wysiwyg-toolbar-btn'
         dec.setAttribute('data-fontsize-step', '-1')
-        dec.setAttribute('aria-label', 'Decrease font size')
-        dec.title = 'Decrease font size'
+        dec.setAttribute('aria-label', decLabel)
+        dec.title = decLabel
         dec.textContent = '−'
         dec.addEventListener('mousedown', e => e.preventDefault())
         dec.addEventListener('click', () => this.editor.stepFontSize(-1))
@@ -214,8 +227,8 @@ export class WysiwygToolbar {
         const select = doc.createElement('select')
         select.className = 'wysiwyg-fontsize-select'
         select.setAttribute('data-fontsize-select', '')
-        select.setAttribute('aria-label', 'Font size')
-        select.title = 'Font size'
+        select.setAttribute('aria-label', sizeLabel)
+        select.title = sizeLabel
 
         const mixed = doc.createElement('option')
         mixed.value = ''
@@ -242,8 +255,8 @@ export class WysiwygToolbar {
         inc.type = 'button'
         inc.className = 'wysiwyg-fontsize-btn wysiwyg-toolbar-btn'
         inc.setAttribute('data-fontsize-step', '1')
-        inc.setAttribute('aria-label', 'Increase font size')
-        inc.title = 'Increase font size'
+        inc.setAttribute('aria-label', incLabel)
+        inc.title = incLabel
         inc.textContent = '+'
         inc.addEventListener('mousedown', e => e.preventDefault())
         inc.addEventListener('click', () => this.editor.stepFontSize(1))
@@ -258,7 +271,8 @@ export class WysiwygToolbar {
 
       const def = BUTTON_DEFS[item]
       if (!def) continue
-      const btn = this.createButton(item, def.label, def.html, Boolean(def.toggle), () => def.run(this.editor, this))
+      const label = this.config.labels?.buttons?.[item] ?? def.label
+      const btn = this.createButton(item, label, def.html, Boolean(def.toggle), () => def.run(this.editor, this))
       this.buttons.set(item, { btn, toggle: Boolean(def.toggle), isActive: def.isActive, isDisabled: def.isDisabled })
       this.element.appendChild(btn)
     }
@@ -526,17 +540,18 @@ export class WysiwygToolbar {
     this.popoverEl.replaceChildren()
     this.popoverEl.hidden = false
 
+    const lp = this.config.labels?.linkPopover
     const input = doc.createElement('input')
     input.type = 'url'
     input.className = 'wysiwyg-popover-input'
-    input.placeholder = 'https://example.com'
-    input.setAttribute('aria-label', 'Link URL')
+    input.placeholder = lp?.placeholder || 'https://example.com'
+    input.setAttribute('aria-label', lp?.urlLabel || 'Link URL')
     input.value = this.lastState?.link || ''
 
     const applyBtn = doc.createElement('button')
     applyBtn.type = 'button'
     applyBtn.className = 'wysiwyg-popover-btn wysiwyg-popover-btn--primary'
-    applyBtn.textContent = 'Apply'
+    applyBtn.textContent = lp?.apply || 'Apply'
 
     const commit = (): void => {
       const normalized = normalizeUrl(input.value)
@@ -564,7 +579,7 @@ export class WysiwygToolbar {
       const unlinkBtn = doc.createElement('button')
       unlinkBtn.type = 'button'
       unlinkBtn.className = 'wysiwyg-popover-btn'
-      unlinkBtn.textContent = 'Unlink'
+      unlinkBtn.textContent = lp?.unlink || 'Unlink'
       unlinkBtn.addEventListener('click', () => {
         this.editor.removeLink()
         this.closePopover()
@@ -576,7 +591,7 @@ export class WysiwygToolbar {
     cancelBtn.type = 'button'
     cancelBtn.className = 'wysiwyg-popover-btn'
     cancelBtn.textContent = '×'
-    cancelBtn.setAttribute('aria-label', 'Close link popover')
+    cancelBtn.setAttribute('aria-label', lp?.close || 'Close link popover')
     cancelBtn.addEventListener('click', () => this.closePopover())
     this.popoverEl.appendChild(cancelBtn)
 

@@ -328,4 +328,62 @@ describe('WysiwygEditor Core, Form Input, History, Modes & Extensions', () => {
 
     editor.destroy()
   })
+
+  it('supports localized toolbar, font-size, popover, and slash menu labels while ignoring pasted slashes (#1898, #1899)', () => {
+    const editor = createWysiwyg({
+      element: createHost(),
+      mode: 'toolbar',
+      slashCommands: true,
+      toolbar: ['bold', 'italic', 'fontSize', 'link'],
+      labels: {
+        toolbar: 'Formato',
+        buttons: { bold: 'Negrita', italic: 'Cursiva', link: 'Enlace' },
+        fontSize: { label: 'Tamaño de letra', decrease: 'Reducir tamaño', increase: 'Aumentar tamaño' },
+        linkPopover: { urlLabel: 'URL del enlace', apply: 'Aplicar', unlink: 'Quitar enlace', close: 'Cerrar' },
+        slashMenu: {
+          label: 'Insertar bloque',
+          commands: {
+            h2: { label: 'Encabezado 2', description: 'Sección mediana' },
+            blockquote: 'Cita',
+          },
+        },
+      },
+      value: '<p>/encabezado</p>',
+    })
+
+    expect(editor.toolbarElement!.getAttribute('aria-label')).toBe('Formato')
+    expect(editor.toolbarElement!.querySelector('[data-action="bold"]')?.getAttribute('aria-label')).toBe('Negrita')
+    expect(editor.toolbarElement!.querySelector('[data-action="italic"]')?.getAttribute('aria-label')).toBe('Cursiva')
+    expect(editor.toolbarElement!.querySelector('[data-fontsize-select]')?.getAttribute('aria-label')).toBe('Tamaño de letra')
+    expect(editor.toolbarElement!.querySelector('[data-fontsize-step="-1"]')?.getAttribute('aria-label')).toBe('Reducir tamaño')
+    expect(editor.toolbarElement!.querySelector('[data-fontsize-step="1"]')?.getAttribute('aria-label')).toBe('Aumentar tamaño')
+
+    // Link popover uses localized labels
+    editor.toolbarElement!.querySelector<HTMLButtonElement>('[data-action="link"]')!.click()
+    expect(editor.toolbarElement!.querySelector('.wysiwyg-popover-input')?.getAttribute('aria-label')).toBe('URL del enlace')
+    expect(editor.toolbarElement!.querySelector('.wysiwyg-popover-btn--primary')?.textContent).toBe('Aplicar')
+
+    // Pasted slash does NOT open the slash menu
+    const menu = editor.root.querySelector<HTMLElement>('.wysiwyg-slash-menu')!
+    expect(menu.getAttribute('aria-label')).toBe('Insertar bloque')
+    const pText = editor.surface.querySelector('p')!.firstChild as Text
+    setRange(pText, 11)
+    const pasteInput = new Event('input', { bubbles: true })
+    Object.defineProperty(pasteInput, 'inputType', { value: 'insertFromPaste' })
+    editor.surface.dispatchEvent(pasteInput)
+    expect(menu.hidden).toBe(true)
+
+    // Typed slash opens menu with localized command label and preserves H2 action
+    const typedInput = new Event('input', { bubbles: true })
+    Object.defineProperty(typedInput, 'inputType', { value: 'insertText' })
+    editor.surface.dispatchEvent(typedInput)
+    expect(menu.hidden).toBe(false)
+    const h2Option = menu.querySelector('[data-slash-id="h2"]')
+    expect(h2Option?.textContent).toContain('Encabezado 2')
+    expect(h2Option?.textContent).toContain('Sección mediana')
+    editor.surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(editor.surface.querySelector('h2')).not.toBeNull()
+
+    editor.destroy()
+  })
 })

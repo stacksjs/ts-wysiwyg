@@ -145,6 +145,59 @@ export interface WysiwygExtension {
   slashCommands?: SlashCommandItem[]
 }
 
+export interface SlashCommandLabelOverride {
+  label?: string
+  description?: string
+}
+
+export interface WysiwygLabels {
+  /** Toolbar landmark accessible name (overrides default `'Formatting toolbar'`). */
+  toolbar?: string
+  /** Built-in toolbar button labels keyed by action name (e.g. `{ bold: 'Negrita' }`). */
+  buttons?: Partial<Record<ToolbarItemName, string>>
+  /** Font-size stepper and dropdown labels. */
+  fontSize?: {
+    label?: string
+    decrease?: string
+    increase?: string
+  }
+  /** Heading `<select>` accessible name and option labels. */
+  heading?: {
+    label?: string
+    p?: string
+    h1?: string
+    h2?: string
+    h3?: string
+    h4?: string
+  }
+  /** Text-alignment `<select>` accessible name and option labels. */
+  align?: {
+    label?: string
+    left?: string
+    center?: string
+    right?: string
+    justify?: string
+  }
+  /** Link popover input and action button labels. */
+  linkPopover?: {
+    urlLabel?: string
+    placeholder?: string
+    apply?: string
+    unlink?: string
+    close?: string
+  }
+  /** Slash command menu accessible name and built-in command overrides keyed by command `id`. */
+  slashMenu?: {
+    label?: string
+    commands?: Record<string, string | SlashCommandLabelOverride>
+  }
+  /** Medium left-gutter `(+)` block inserter labels. */
+  plusMenu?: {
+    addBlock?: string
+    actions?: Record<string, string>
+  }
+}
+
 export interface WysiwygOptions {
   /** Target container element or CSS selector. */
   element?: HTMLElement | string
@@ -172,6 +225,8 @@ export interface WysiwygOptions {
   ariaLabel?: string
   /** Accessible name for the toolbar. */
   toolbarAriaLabel?: string
+  /** Localized labels for built-in toolbar controls, popovers, slash commands, and Medium gutter. */
+  labels?: WysiwygLabels
   /** Toolbar items or `false` to hide the toolbar. */
   toolbar?: Array<ToolbarItemName | CustomToolbarButton> | false
   /** Available font sizes in px. Default `[12, 14, 16, 18, 20, 24, 30, 36]`. */

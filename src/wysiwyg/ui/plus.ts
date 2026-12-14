@@ -1,4 +1,4 @@
-import type { WysiwygEditorInstance } from '../types'
+import type { WysiwygEditorInstance, WysiwygLabels } from '../types'
 import { findBlockElement, getSelectionRange } from '../dom/transaction'
 import { ZERO_WIDTH_ANCHOR } from '../../markdown'
 
@@ -29,7 +29,7 @@ export class MediumPlusMenu {
   private actionsEl: HTMLDivElement
   private expanded = false
 
-  constructor(editor: WysiwygEditorInstance) {
+  constructor(editor: WysiwygEditorInstance, labels?: WysiwygLabels['plusMenu']) {
     this.editor = editor
     const doc = editor.root.ownerDocument
 
@@ -40,7 +40,7 @@ export class MediumPlusMenu {
     this.toggleBtn = doc.createElement('button')
     this.toggleBtn.type = 'button'
     this.toggleBtn.className = 'wysiwyg-medium-plus-btn'
-    this.toggleBtn.setAttribute('aria-label', 'Add a block')
+    this.toggleBtn.setAttribute('aria-label', labels?.addBlock || 'Add a block')
     this.toggleBtn.setAttribute('aria-expanded', 'false')
     this.toggleBtn.textContent = '+'
     this.toggleBtn.addEventListener('mousedown', e => e.preventDefault())
@@ -53,12 +53,13 @@ export class MediumPlusMenu {
     this.actionsEl.hidden = true
 
     for (const item of PLUS_ACTIONS) {
+      const label = labels?.actions?.[item.id] || item.label
       const btn = doc.createElement('button')
       btn.type = 'button'
       btn.className = 'wysiwyg-medium-plus-action'
       btn.setAttribute('data-plus-action', item.id)
-      btn.setAttribute('aria-label', item.label)
-      btn.title = item.label
+      btn.setAttribute('aria-label', label)
+      btn.title = label
       btn.textContent = item.icon
       btn.addEventListener('mousedown', e => e.preventDefault())
       btn.addEventListener('click', () => {

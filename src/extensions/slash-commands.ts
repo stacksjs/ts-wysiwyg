@@ -127,6 +127,7 @@ export class SlashCommands implements MediumEditorExtension {
   private commands: SlashCommand[]
   private maxResults: number
   private menuClass: string
+  private ariaLabel: string
 
   private menu: HTMLElement | null = null
   private menuId = ''
@@ -143,9 +144,20 @@ export class SlashCommands implements MediumEditorExtension {
   constructor(editor: MediumEditor, options: SlashCommandsOptions = {}) {
     this.editor = editor
     const base = options.commands ?? defaultCommands()
-    this.commands = options.extraCommands ? [...base, ...options.extraCommands] : base
+    const merged = options.extraCommands ? [...base, ...options.extraCommands] : base
+    const overrides = options.commandLabels
+    this.commands = overrides
+      ? merged.map((cmd) => {
+          const ov = overrides[cmd.id]
+          if (!ov) return cmd
+          return typeof ov === 'string'
+            ? { ...cmd, label: ov }
+            : { ...cmd, label: ov.label ?? cmd.label, description: ov.description ?? cmd.description }
+        })
+      : merged
     this.maxResults = options.maxResults ?? DEFAULT_MAX_RESULTS
     this.menuClass = options.menuClass ?? 'medium-editor-slash-menu'
+    this.ariaLabel = options.ariaLabel ?? 'Insert block'
   }
 
   init(): void {
@@ -209,8 +221,20 @@ export class SlashCommands implements MediumEditorExtension {
     queueMicrotask(() => this.openMenu(editable))
   }
 
-  private handleInput(_event: Event, editable?: HTMLElement): void {
-    if (!this.menu || editable !== this.activeEditable)
+  private handleInput(event: Event, editable?: HTMLElement): void {
+    if (!this.menu) {
+      if (!editable) return
+      const inputEvent = event as InputEvent
+      const inputType = inputEvent.inputType || ''
+      // Only open on typed text insertion (never pasted or dropped slashes).
+      if (inputType && inputType !== 'insertText' && inputType !== 'insertCompositionText') return
+      if (inputEvent.data !== undefined && inputEvent.data !== null && inputEvent.data !== '/') return
+      const block = this.getCurrentBlock(editable)
+      if (!block || (block.textContent || '').trim() !== '/') return
+      this.openMenu(editable)
+      return
+    }
+    if (editable !== this.activeEditable)
       return
 
     const node = this.slashNode
@@ -311,7 +335,7 @@ export class SlashCommands implements MediumEditorExtension {
     menu.id = this.menuId
     menu.className = this.menuClass
     menu.setAttribute('role', 'listbox')
-    menu.setAttribute('aria-label', 'Insert block')
+    menu.setAttribute('aria-label', this.ariaLabel)
     menu.style.position = 'absolute'
     menu.style.zIndex = '10000'
     menu.style.minWidth = '220px'

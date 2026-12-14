@@ -79,6 +79,8 @@ export interface SlashCommandsOptions {
   extraCommands?: SlashCommand[]
   maxResults?: number
   menuClass?: string
+  ariaLabel?: string
+  commandLabels?: Record<string, string | { label?: string, description?: string }>
 }
 
 export interface ToolbarOptions {

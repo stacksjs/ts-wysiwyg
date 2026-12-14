@@ -173,4 +173,44 @@ describe('SlashCommands extension', () => {
     fireKeydown(el, 'Enter')
     expect((p.textContent || '').includes('/')).toBe(false)
   })
+
+  it('opens on Chrome input event order (keydown -> microtask -> input) and ignores pasted slashes (#1899)', async () => {
+    helpers.newMediumEditor('.editor', {
+      slashCommands: {
+        ariaLabel: 'Insertar bloque',
+        commandLabels: { h2: { label: 'Encabezado 2', description: 'Sección' } },
+      },
+    })
+    const p = el.querySelector('p')!
+    p.innerHTML = ''
+    placeCursor(p, 0)
+
+    // Real Chrome order: keydown -> microtask runs BEFORE text node exists -> input inserts '/'
+    fireKeydown(el, '/')
+    await flushMicrotasks()
+    expect(document.querySelector('.medium-editor-slash-menu')).toBeNull()
+
+    const t = document.createTextNode('/')
+    p.appendChild(t)
+    placeCursor(t, 1)
+    const insertEvt = new Event('input', { bubbles: true })
+    Object.defineProperty(insertEvt, 'inputType', { value: 'insertText' })
+    Object.defineProperty(insertEvt, 'data', { value: '/' })
+    el.dispatchEvent(insertEvt)
+
+    const menu = document.querySelector('.medium-editor-slash-menu')
+    expect(menu).not.toBeNull()
+    expect(menu?.getAttribute('aria-label')).toBe('Insertar bloque')
+    expect(menu?.querySelector('[data-id="h2"]')?.textContent).toContain('Encabezado 2')
+
+    // Close and verify pasted slash does NOT reopen
+    fireKeydown(el, 'Escape')
+    expect(document.querySelector('.medium-editor-slash-menu')).toBeNull()
+
+    const pasteEvt = new Event('input', { bubbles: true })
+    Object.defineProperty(pasteEvt, 'inputType', { value: 'insertFromPaste' })
+    Object.defineProperty(pasteEvt, 'data', { value: '/' })
+    el.dispatchEvent(pasteEvt)
+    expect(document.querySelector('.medium-editor-slash-menu')).toBeNull()
+  })
 })

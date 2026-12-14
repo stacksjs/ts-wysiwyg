@@ -1,4 +1,4 @@
-import type { SlashCommandItem, WysiwygEditorInstance } from '../types'
+import type { SlashCommandItem, WysiwygEditorInstance, WysiwygLabels } from '../types'
 import { findBlockElement, getSelectionRange, setSelectionRange } from '../dom/transaction'
 import { ZERO_WIDTH_ANCHOR } from '../../markdown'
 
@@ -48,14 +48,23 @@ export class SlashCommandMenu {
   private slashTextNode: Text | null = null
   private slashOffset = 0
 
-  constructor(editor: WysiwygEditorInstance, commands: SlashCommandItem[]) {
+  constructor(editor: WysiwygEditorInstance, commands: SlashCommandItem[], labels?: WysiwygLabels['slashMenu']) {
     this.editor = editor
-    this.commands = commands
+    const overrides = labels?.commands
+    this.commands = overrides
+      ? commands.map((cmd) => {
+          const ov = overrides[cmd.id]
+          if (!ov) return cmd
+          return typeof ov === 'string'
+            ? { ...cmd, label: ov }
+            : { ...cmd, label: ov.label ?? cmd.label, description: ov.description ?? cmd.description }
+        })
+      : commands
     const doc = editor.root.ownerDocument
     this.menuEl = doc.createElement('div')
     this.menuEl.className = 'wysiwyg-slash-menu'
     this.menuEl.setAttribute('role', 'listbox')
-    this.menuEl.setAttribute('aria-label', 'Slash commands')
+    this.menuEl.setAttribute('aria-label', labels?.label || 'Slash commands')
     this.menuEl.hidden = true
     editor.root.appendChild(this.menuEl)
   }
@@ -64,7 +73,12 @@ export class SlashCommandMenu {
     return this.isOpen
   }
 
-  public check(): void {
+  public check(event?: Event): void {
+    const inputType = (event as InputEvent | undefined)?.inputType || ''
+    if (inputType === 'insertFromPaste' || inputType === 'insertFromDrop') {
+      this.close()
+      return
+    }
     const range = getSelectionRange(this.editor.surface)
     if (!range || !range.collapsed || range.startContainer.nodeType !== 3) {
       this.close()

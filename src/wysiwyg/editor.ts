@@ -92,7 +92,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
   // Bound listeners for clean teardown
   private onDocSelectionChange: () => void
-  private onSurfaceInput: () => void
+  private onSurfaceInput: (e: Event) => void
   private onSurfaceBeforeInput: (e: InputEvent) => void
   private onSurfaceKeyDown: (e: KeyboardEvent) => void
   private onSurfaceKeyUp: () => void
@@ -169,10 +169,11 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       this.toolbar = new WysiwygToolbar(this, {
         floating: wantFloating,
         items,
-        ariaLabel: options.toolbarAriaLabel || 'Formatting toolbar',
+        ariaLabel: options.toolbarAriaLabel || options.labels?.toolbar || 'Formatting toolbar',
         fontSizes: this.fontSizes,
         defaultFontSize: this.defaultFontSize,
         anchorPreview: options.anchorPreview ?? (this.mode === 'medium'),
+        labels: options.labels,
         onSaveSelection: () => this.captureSelection(),
       })
     }
@@ -190,7 +191,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     const slashOpt = options.slashCommands ?? (this.mode === 'notion')
     if (slashOpt) {
       const cmds = Array.isArray(slashOpt) ? [...slashOpt, ...extSlash] : [...createDefaultSlashCommands(), ...extSlash]
-      this.slashMenu = new SlashCommandMenu(this, cmds)
+      this.slashMenu = new SlashCommandMenu(this, cmds, options.labels?.slashMenu)
     }
 
     // Trigger menu (`@mention`, `#tag`)
@@ -200,7 +201,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
     // Medium.com left-gutter `(+)` block inserter on empty lines
     if (this.mode === 'medium') {
-      this.plusMenu = new MediumPlusMenu(this)
+      this.plusMenu = new MediumPlusMenu(this, options.labels?.plusMenu)
     }
 
     // Hydrate initial content
@@ -213,7 +214,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
     // Bind events
     this.onDocSelectionChange = () => this.handleSelectionChange()
-    this.onSurfaceInput = () => this.handleInput()
+    this.onSurfaceInput = e => this.handleInput(e)
     this.onSurfaceBeforeInput = e => this.handleBeforeInput(e)
     this.onSurfaceKeyDown = e => this.handleKeyDown(e)
     this.onSurfaceKeyUp = () => this.handleSelectionChange()
@@ -849,13 +850,13 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     }
   }
 
-  private handleInput(): void {
+  private handleInput(event?: Event): void {
     if (this.suppressingChange) return
     this.cleanTypedZeroWidthAnchors()
     if (this.markdownShortcutsEnabled) {
       handleMarkdownShortcut(this, 'input')
     }
-    this.slashMenu?.check()
+    this.slashMenu?.check(event)
     this.triggerMenu?.check()
     for (const ext of this.extensions) ext.onInput?.(this)
     this.commitChange(false)
