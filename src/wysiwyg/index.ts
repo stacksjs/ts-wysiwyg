@@ -1,4 +1,15 @@
 export { createWysiwyg, WysiwygEditor } from './editor'
+export {
+  createDragHandleExtension,
+  createEmojiTrigger,
+  createFindReplaceExtension,
+  createImageResizeExtension,
+  createTableToolbarExtension,
+  exportAsHtml,
+  exportAsMarkdown,
+  exportAsWordDoc,
+} from './extensions/index'
+export type { EmojiTriggerOptions, ExportOptions } from './extensions/index'
 export { htmlToJson, jsonToHtml } from './json'
 export { cleanPastedHtml, isBareUrl, normalizeUrl, sanitizeHtml } from './sanitize'
 export { createDefaultSlashCommands } from './ui/slash'
@@ -19,6 +30,7 @@ export type {
   ContentFormat,
   CustomToolbarButton,
   FontSize,
+  ImageInsertOptions,
   InlineMark,
   ListType,
   SelectionFormatState,
@@ -26,6 +38,7 @@ export type {
   SlashCommandLabelOverride,
   TableAction,
   TextAlign,
+  TocItem,
   ToolbarItemName,
   TriggerConfig,
   TriggerItem,

@@ -14,6 +14,7 @@ const PLUS_ACTIONS: PlusAction[] = [
   { id: 'blockquote', label: 'Quote', icon: '“', run: e => e.setBlock('blockquote') },
   { id: 'codeBlock', label: 'Code block', icon: '</>', run: e => e.insertCodeBlock() },
   { id: 'hr', label: 'Divider', icon: '—', run: e => e.insertHr() },
+  { id: 'details', label: 'Toggle', icon: '▸', run: e => e.insertDetails() },
   { id: 'table', label: 'Table', icon: '⊞', run: e => e.insertTable(3, 3) },
   { id: 'bulletList', label: 'List', icon: '•', run: e => e.toggleList('ul') },
 ]

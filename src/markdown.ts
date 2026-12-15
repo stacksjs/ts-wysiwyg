@@ -118,7 +118,7 @@ export function stripFontSizeMarkers(text: string): string {
 
 /** Whether an HTML string represents an empty editor surface. */
 export function isEmptyHtml(html: string): boolean {
-  if (/<(?:img|iframe|video|audio|hr|table)\b/i.test(html)) return false
+  if (/<(?:img|iframe|video|audio|hr|table|details)\b/i.test(html)) return false
   return !html.replace(/\u200B/g, '').replace(/<br\s*\/?>/gi, '').replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, '').trim()
 }
 
@@ -209,9 +209,17 @@ export function toMarkdown(source: string | HTMLElement, options: ToMarkdownOpti
       case 'FIGCAPTION':
       case 'NOSCRIPT':
       case 'INPUT': return ''
-      case 'IFRAME': {
+      case 'IFRAME':
+      case 'VIDEO': {
         const src = el.closest('figure')?.getAttribute('data-href') || el.getAttribute('src') || ''
         return src ? `\n\n${src}\n\n` : ''
+      }
+      case 'SUB': return `<sub>${inner()}</sub>`
+      case 'SUP': return `<sup>${inner()}</sup>`
+      case 'DETAILS': {
+        const summary = el.querySelector(':scope > summary')?.textContent?.trim() || 'Toggle'
+        const body = Array.from(el.childNodes).filter(c => (c as Element).tagName !== 'SUMMARY').map(c => render(c, depth)).join('').trim()
+        return `\n\n<details>\n<summary>${summary}</summary>\n\n${body}\n</details>\n\n`
       }
       case 'H1':
       case 'H2':

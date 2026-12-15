@@ -8,13 +8,27 @@ export type CalloutType = 'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION'
 
 export type TextAlign = 'left' | 'center' | 'right' | 'justify'
 
-export type InlineMark = 'bold' | 'italic' | 'underline' | 'strike' | 'code'
+export type InlineMark = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'subscript' | 'superscript'
 
 export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'blockquote' | 'pre' | 'callout'
 
 export type ListType = 'ul' | 'ol' | 'task'
 
 export type TableAction = 'addRowAfter' | 'addRowBefore' | 'deleteRow' | 'addColAfter' | 'addColBefore' | 'deleteCol' | 'deleteTable'
+
+export interface ImageInsertOptions {
+  src: string
+  alt?: string
+  caption?: string
+  width?: string
+}
+
+export interface TocItem {
+  id: string
+  level: 1 | 2 | 3 | 4 | 5 | 6
+  text: string
+  element: HTMLElement
+}
 
 export interface WysiwygStats {
   characters: number
@@ -55,6 +69,8 @@ export interface SelectionFormatState {
   underline: boolean
   strike: boolean
   code: boolean
+  subscript: boolean
+  superscript: boolean
   block: BlockType
   calloutType: CalloutType | null
   list: ListType | null
@@ -68,6 +84,8 @@ export interface SelectionFormatState {
   canUndo: boolean
   canRedo: boolean
   isCollapsed: boolean
+  fullscreen: boolean
+  sourceView: boolean
 }
 
 export type ToolbarItemName =
@@ -84,19 +102,26 @@ export type ToolbarItemName =
   | 'underline'
   | 'strike'
   | 'code'
+  | 'subscript'
+  | 'superscript'
   | 'color'
   | 'highlight'
   | 'align'
   | 'link'
+  | 'image'
+  | 'embed'
   | 'bulletList'
   | 'orderedList'
   | 'taskList'
   | 'blockquote'
   | 'callout'
+  | 'details'
   | 'codeBlock'
   | 'hr'
   | 'table'
   | 'clearFormat'
+  | 'source'
+  | 'fullscreen'
   | '|'
 
 export interface CustomToolbarButton {
@@ -249,12 +274,20 @@ export interface WysiwygOptions {
   triggers?: TriggerConfig[]
   /** Custom editor extensions. */
   extensions?: WysiwygExtension[]
+  /** Upload handler for pasted or drag-and-dropped image files. Return a URL or `ImageInsertOptions`. */
+  onUploadImage?: (file: File) => Promise<string | ImageInsertOptions>
+  /** Auto-convert smart typography (`--` -> `—`, `...` -> `…`, `->` -> `→`, `(c)` -> `©`). Default `true` in `'notion'`/`'medium'`, `false` in `'toolbar'`. */
+  smartTypography?: boolean
+  /** Optional syntax highlighter hook for code blocks (`(code, language) => highlightedHtml`). */
+  highlightCode?: (code: string, language: string) => string
   /** Enable browser spellcheck. Default `true`. */
   spellcheck?: boolean
   /** Maximum undo history entries. Default `100`. */
   historyLimit?: number
   /** Called whenever editor content changes. */
   onChange?: (payload: WysiwygChangePayload) => void
+  /** Called whenever the document heading Table of Contents changes. */
+  onTocChange?: (toc: TocItem[]) => void
   /** Called when the editing surface receives focus. */
   onFocus?: (editor: WysiwygEditorInstance) => void
   /** Called when the editing surface loses focus. */
@@ -280,6 +313,7 @@ export interface WysiwygEditorInstance {
   getText: () => string
   isEmpty: () => boolean
   getStats: () => WysiwygStats
+  getToc: () => TocItem[]
   getFormatState: () => SelectionFormatState
   exec: (command: string, value?: unknown) => boolean
   toggleBold: () => boolean
@@ -287,21 +321,32 @@ export interface WysiwygEditorInstance {
   toggleUnderline: () => boolean
   toggleStrike: () => boolean
   toggleCode: () => boolean
+  toggleSubscript: () => boolean
+  toggleSuperscript: () => boolean
   setFontSize: (size: number) => boolean
   stepFontSize: (delta: -1 | 1) => boolean
   setBlock: (block: BlockType, calloutType?: CalloutType) => boolean
   toggleList: (type: ListType) => boolean
+  indentList: () => boolean
+  outdentList: () => boolean
   setAlign: (align: TextAlign) => boolean
   setLink: (href: string, targetBlank?: boolean) => boolean
   removeLink: () => boolean
   setColor: (color: string | null) => boolean
   setHighlight: (color: string | null) => boolean
+  insertImage: (options: string | ImageInsertOptions) => boolean
+  insertEmbed: (url: string) => boolean
+  insertDetails: (summary?: string) => boolean
   insertCallout: (type?: CalloutType) => boolean
   insertCodeBlock: (language?: string) => boolean
   insertHr: () => boolean
   insertTable: (rows?: number, cols?: number) => boolean
   tableAction: (action: TableAction) => boolean
   clearFormatting: () => boolean
+  toggleFullscreen: (force?: boolean) => boolean
+  toggleSourceView: (force?: boolean) => boolean
+  isFullscreen: () => boolean
+  isSourceView: () => boolean
   undo: () => boolean
   redo: () => boolean
   setReadOnly: (readOnly: boolean) => void

@@ -33,36 +33,49 @@ export const DEFAULT_FLOATING_TOOLBAR: ToolbarItemName[] = [
 interface ToolbarButtonDef {
   label: string
   html: string
-  toggle?: boolean
   isActive?: (s: SelectionFormatState) => boolean
   isDisabled?: (s: SelectionFormatState) => boolean
   run: (editor: WysiwygEditorInstance, toolbar: WysiwygToolbar) => void
 }
 
+const mkHeadingDef = (level: 'h1' | 'h2' | 'h3' | 'h4'): ToolbarButtonDef => ({
+  label: `Heading ${level[1]}`,
+  html: level.toUpperCase(),
+  isActive: s => s.block === level,
+  run: e => e.setBlock(level),
+})
+
 const BUTTON_DEFS: Record<string, ToolbarButtonDef> = {
   undo: { label: 'Undo', html: '↶', isDisabled: s => !s.canUndo, run: e => e.undo() },
   redo: { label: 'Redo', html: '↷', isDisabled: s => !s.canRedo, run: e => e.redo() },
-  bold: { label: 'Bold', html: '<strong>B</strong>', toggle: true, isActive: s => s.bold, run: e => e.toggleBold() },
-  italic: { label: 'Italic', html: '<em>I</em>', toggle: true, isActive: s => s.italic, run: e => e.toggleItalic() },
-  underline: { label: 'Underline', html: '<u>U</u>', toggle: true, isActive: s => s.underline, run: e => e.toggleUnderline() },
-  strike: { label: 'Strikethrough', html: '<s>S</s>', toggle: true, isActive: s => s.strike, run: e => e.toggleStrike() },
-  code: { label: 'Inline code', html: '&lt;/&gt;', toggle: true, isActive: s => s.code, run: e => e.toggleCode() },
-  h1: { label: 'Heading 1', html: 'H1', toggle: true, isActive: s => s.block === 'h1', run: e => e.setBlock('h1') },
-  h2: { label: 'Heading 2', html: 'H2', toggle: true, isActive: s => s.block === 'h2', run: e => e.setBlock('h2') },
-  h3: { label: 'Heading 3', html: 'H3', toggle: true, isActive: s => s.block === 'h3', run: e => e.setBlock('h3') },
-  h4: { label: 'Heading 4', html: 'H4', toggle: true, isActive: s => s.block === 'h4', run: e => e.setBlock('h4') },
-  bulletList: { label: 'Bullet list', html: '•≡', toggle: true, isActive: s => s.list === 'ul', run: e => e.toggleList('ul') },
-  orderedList: { label: 'Numbered list', html: '1≡', toggle: true, isActive: s => s.list === 'ol', run: e => e.toggleList('ol') },
-  taskList: { label: 'Task checklist', html: '☑', toggle: true, isActive: s => s.list === 'task', run: e => e.toggleList('task') },
-  blockquote: { label: 'Blockquote', html: '❝', toggle: true, isActive: s => s.block === 'blockquote', run: e => e.setBlock('blockquote') },
-  codeBlock: { label: 'Code block', html: '{ }', toggle: true, isActive: s => s.block === 'pre', run: e => e.insertCodeBlock() },
+  bold: { label: 'Bold', html: '<strong>B</strong>', isActive: s => s.bold, run: e => e.toggleBold() },
+  italic: { label: 'Italic', html: '<em>I</em>', isActive: s => s.italic, run: e => e.toggleItalic() },
+  underline: { label: 'Underline', html: '<u>U</u>', isActive: s => s.underline, run: e => e.toggleUnderline() },
+  strike: { label: 'Strikethrough', html: '<s>S</s>', isActive: s => s.strike, run: e => e.toggleStrike() },
+  code: { label: 'Inline code', html: '&lt;/&gt;', isActive: s => s.code, run: e => e.toggleCode() },
+  subscript: { label: 'Subscript', html: 'X<sub>2</sub>', isActive: s => s.subscript, run: e => e.toggleSubscript() },
+  superscript: { label: 'Superscript', html: 'X<sup>2</sup>', isActive: s => s.superscript, run: e => e.toggleSuperscript() },
+  h1: mkHeadingDef('h1'),
+  h2: mkHeadingDef('h2'),
+  h3: mkHeadingDef('h3'),
+  h4: mkHeadingDef('h4'),
+  bulletList: { label: 'Bullet list', html: '•≡', isActive: s => s.list === 'ul', run: e => e.toggleList('ul') },
+  orderedList: { label: 'Numbered list', html: '1≡', isActive: s => s.list === 'ol', run: e => e.toggleList('ol') },
+  taskList: { label: 'Task checklist', html: '☑', isActive: s => s.list === 'task', run: e => e.toggleList('task') },
+  blockquote: { label: 'Blockquote', html: '❝', isActive: s => s.block === 'blockquote', run: e => e.setBlock('blockquote') },
+  details: { label: 'Toggle block', html: '▸', run: e => e.insertDetails() },
+  codeBlock: { label: 'Code block', html: '{ }', isActive: s => s.block === 'pre', run: e => e.insertCodeBlock() },
   hr: { label: 'Horizontal rule', html: '―', run: e => e.insertHr() },
   clearFormat: { label: 'Clear formatting', html: 'Tx', run: e => e.clearFormatting() },
-  link: { label: 'Link', html: '🔗', toggle: true, isActive: s => Boolean(s.link), run: (_e, tb) => tb.toggleLinkPopover() },
+  link: { label: 'Link', html: '🔗', isActive: s => Boolean(s.link), run: (_e, tb) => tb.toggleLinkPopover() },
+  image: { label: 'Insert image', html: '🖼', run: (_e, tb) => tb.toggleImagePopover() },
+  embed: { label: 'Embed video', html: '▶', run: (_e, tb) => tb.toggleEmbedPopover() },
   color: { label: 'Text color', html: 'A', run: (_e, tb) => tb.toggleColorPopover('color') },
   highlight: { label: 'Highlight color', html: '🖍', run: (_e, tb) => tb.toggleColorPopover('highlight') },
-  callout: { label: 'Callout block', html: 'ℹ', toggle: true, isActive: s => s.block === 'callout', run: (_e, tb) => tb.toggleCalloutPopover() },
-  table: { label: 'Table', html: '⊞', toggle: true, isActive: s => s.inTable, run: (_e, tb) => tb.toggleTablePopover() },
+  callout: { label: 'Callout block', html: 'ℹ', isActive: s => s.block === 'callout', run: (_e, tb) => tb.toggleCalloutPopover() },
+  table: { label: 'Table', html: '⊞', isActive: s => s.inTable, run: (_e, tb) => tb.toggleTablePopover() },
+  source: { label: 'Source view', html: '&lt;&gt;', isActive: s => s.sourceView, run: e => e.toggleSourceView() },
+  fullscreen: { label: 'Fullscreen', html: '⛶', isActive: s => s.fullscreen, run: e => e.toggleFullscreen() },
 }
 
 export interface ToolbarConfig {
@@ -91,7 +104,7 @@ export class WysiwygToolbar {
   private fontSizeDecBtn: HTMLButtonElement | null = null
   private fontSizeIncBtn: HTMLButtonElement | null = null
   private popoverEl: HTMLDivElement
-  private activePopover: 'link' | 'color' | 'highlight' | 'callout' | 'table' | null = null
+  private activePopover: 'link' | 'image' | 'embed' | 'color' | 'highlight' | 'callout' | 'table' | null = null
   private previewEl: HTMLDivElement | null = null
   private previewLink: HTMLAnchorElement | null = null
   private lastState: SelectionFormatState | null = null
@@ -151,19 +164,28 @@ export class WysiwygToolbar {
         continue
       }
 
-      if (item === 'heading') {
-        const headingLabels = this.config.labels?.heading
+      if (item === 'heading' || item === 'align') {
+        const isHeading = item === 'heading'
+        const hl = this.config.labels?.heading
+        const al = this.config.labels?.align
         const select = doc.createElement('select')
         select.className = 'wysiwyg-toolbar-select'
-        select.setAttribute('aria-label', headingLabels?.label || 'Text style')
-        select.setAttribute('data-action', 'heading')
-        const opts: Array<[BlockType, string]> = [
-          ['p', headingLabels?.p || 'Normal'],
-          ['h1', headingLabels?.h1 || 'Heading 1'],
-          ['h2', headingLabels?.h2 || 'Heading 2'],
-          ['h3', headingLabels?.h3 || 'Heading 3'],
-          ['h4', headingLabels?.h4 || 'Heading 4'],
-        ]
+        select.setAttribute('aria-label', isHeading ? (hl?.label || 'Text style') : (al?.label || 'Text alignment'))
+        select.setAttribute('data-action', item)
+        const opts: Array<[string, string]> = isHeading
+          ? [
+              ['p', hl?.p || 'Normal'],
+              ['h1', hl?.h1 || 'Heading 1'],
+              ['h2', hl?.h2 || 'Heading 2'],
+              ['h3', hl?.h3 || 'Heading 3'],
+              ['h4', hl?.h4 || 'Heading 4'],
+            ]
+          : [
+              ['left', al?.left || 'Align left'],
+              ['center', al?.center || 'Align center'],
+              ['right', al?.right || 'Align right'],
+              ['justify', al?.justify || 'Justify'],
+            ]
         for (const [val, text] of opts) {
           const opt = doc.createElement('option')
           opt.value = val
@@ -172,35 +194,11 @@ export class WysiwygToolbar {
         }
         select.addEventListener('mousedown', () => this.config.onSaveSelection())
         select.addEventListener('change', () => {
-          this.editor.setBlock(select.value as BlockType)
+          if (isHeading) this.editor.setBlock(select.value as BlockType)
+          else this.editor.setAlign(select.value as TextAlign)
         })
-        this.headingSelect = select
-        this.element.appendChild(select)
-        continue
-      }
-
-      if (item === 'align') {
-        const alignLabels = this.config.labels?.align
-        const select = doc.createElement('select')
-        select.className = 'wysiwyg-toolbar-select'
-        select.setAttribute('aria-label', alignLabels?.label || 'Text alignment')
-        select.setAttribute('data-action', 'align')
-        for (const [val, text] of [
-          ['left', alignLabels?.left || 'Align left'],
-          ['center', alignLabels?.center || 'Align center'],
-          ['right', alignLabels?.right || 'Align right'],
-          ['justify', alignLabels?.justify || 'Justify'],
-        ] as const) {
-          const opt = doc.createElement('option')
-          opt.value = val
-          opt.textContent = text
-          select.appendChild(opt)
-        }
-        select.addEventListener('mousedown', () => this.config.onSaveSelection())
-        select.addEventListener('change', () => {
-          this.editor.setAlign(select.value as TextAlign)
-        })
-        this.alignSelect = select
+        if (isHeading) this.headingSelect = select
+        else this.alignSelect = select
         this.element.appendChild(select)
         continue
       }
@@ -214,16 +212,20 @@ export class WysiwygToolbar {
         group.className = 'wysiwyg-fontsize-group'
         group.setAttribute('data-fontsize-group', '')
 
-        const dec = doc.createElement('button')
-        dec.type = 'button'
-        dec.className = 'wysiwyg-fontsize-btn wysiwyg-toolbar-btn'
-        dec.setAttribute('data-fontsize-step', '-1')
-        dec.setAttribute('aria-label', decLabel)
-        dec.title = decLabel
-        dec.textContent = '−'
-        dec.addEventListener('mousedown', e => e.preventDefault())
-        dec.addEventListener('click', () => this.editor.stepFontSize(-1))
+        const makeStepBtn = (delta: -1 | 1, label: string, glyph: string): HTMLButtonElement => {
+          const b = doc.createElement('button')
+          b.type = 'button'
+          b.className = 'wysiwyg-fontsize-btn wysiwyg-toolbar-btn'
+          b.setAttribute('data-fontsize-step', String(delta))
+          b.setAttribute('aria-label', label)
+          b.title = label
+          b.textContent = glyph
+          b.addEventListener('mousedown', e => e.preventDefault())
+          b.addEventListener('click', () => this.editor.stepFontSize(delta))
+          return b
+        }
 
+        const dec = makeStepBtn(-1, decLabel, '−')
         const select = doc.createElement('select')
         select.className = 'wysiwyg-fontsize-select'
         select.setAttribute('data-fontsize-select', '')
@@ -251,15 +253,7 @@ export class WysiwygToolbar {
           if (Number.isFinite(n) && n > 0) this.editor.setFontSize(n)
         })
 
-        const inc = doc.createElement('button')
-        inc.type = 'button'
-        inc.className = 'wysiwyg-fontsize-btn wysiwyg-toolbar-btn'
-        inc.setAttribute('data-fontsize-step', '1')
-        inc.setAttribute('aria-label', incLabel)
-        inc.title = incLabel
-        inc.textContent = '+'
-        inc.addEventListener('mousedown', e => e.preventDefault())
-        inc.addEventListener('click', () => this.editor.stepFontSize(1))
+        const inc = makeStepBtn(1, incLabel, '+')
 
         this.fontSizeDecBtn = dec
         this.fontSizeSelect = select
@@ -272,8 +266,9 @@ export class WysiwygToolbar {
       const def = BUTTON_DEFS[item]
       if (!def) continue
       const label = this.config.labels?.buttons?.[item] ?? def.label
-      const btn = this.createButton(item, label, def.html, Boolean(def.toggle), () => def.run(this.editor, this))
-      this.buttons.set(item, { btn, toggle: Boolean(def.toggle), isActive: def.isActive, isDisabled: def.isDisabled })
+      const isToggle = Boolean(def.isActive)
+      const btn = this.createButton(item, label, def.html, isToggle, () => def.run(this.editor, this))
+      this.buttons.set(item, { btn, toggle: isToggle, isActive: def.isActive, isDisabled: def.isDisabled })
       this.element.appendChild(btn)
     }
   }
@@ -529,42 +524,38 @@ export class WysiwygToolbar {
     this.popoverEl.replaceChildren()
   }
 
-  public toggleLinkPopover(): void {
-    if (this.activePopover === 'link') {
+  private openPopover(kind: NonNullable<WysiwygToolbar['activePopover']>): Document | null {
+    if (this.activePopover === kind) {
       this.closePopover()
-      return
+      return null
     }
     this.config.onSaveSelection()
-    this.activePopover = 'link'
-    const doc = this.editor.root.ownerDocument
+    this.activePopover = kind
     this.popoverEl.replaceChildren()
     this.popoverEl.hidden = false
+    return this.editor.root.ownerDocument
+  }
 
-    const lp = this.config.labels?.linkPopover
+  private createPopBtn(doc: Document, text: string, onClick: () => void, primary = false, preventMouseDown = false): HTMLButtonElement {
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.className = primary ? 'wysiwyg-popover-btn wysiwyg-popover-btn--primary' : 'wysiwyg-popover-btn'
+    btn.textContent = text
+    if (preventMouseDown) btn.addEventListener('mousedown', e => e.preventDefault())
+    btn.addEventListener('click', onClick)
+    return btn
+  }
+
+  private createPopInput(doc: Document, type: string, placeholder: string, ariaLabel: string, onEnter: () => void): HTMLInputElement {
     const input = doc.createElement('input')
-    input.type = 'url'
+    input.type = type
     input.className = 'wysiwyg-popover-input'
-    input.placeholder = lp?.placeholder || 'https://example.com'
-    input.setAttribute('aria-label', lp?.urlLabel || 'Link URL')
-    input.value = this.lastState?.link || ''
-
-    const applyBtn = doc.createElement('button')
-    applyBtn.type = 'button'
-    applyBtn.className = 'wysiwyg-popover-btn wysiwyg-popover-btn--primary'
-    applyBtn.textContent = lp?.apply || 'Apply'
-
-    const commit = (): void => {
-      const normalized = normalizeUrl(input.value)
-      if (normalized) this.editor.setLink(normalized, true)
-      else if (!input.value.trim()) this.editor.removeLink()
-      this.closePopover()
-    }
-
-    applyBtn.addEventListener('click', commit)
+    input.placeholder = placeholder
+    input.setAttribute('aria-label', ariaLabel)
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault()
-        commit()
+        onEnter()
       }
       else if (e.key === 'Escape') {
         e.preventDefault()
@@ -572,47 +563,40 @@ export class WysiwygToolbar {
         this.editor.focus()
       }
     })
+    return input
+  }
 
-    this.popoverEl.append(input, applyBtn)
-
+  public toggleLinkPopover(): void {
+    const doc = this.openPopover('link')
+    if (!doc) return
+    const lp = this.config.labels?.linkPopover
+    const commit = (): void => {
+      const normalized = normalizeUrl(input.value)
+      if (normalized) this.editor.setLink(normalized, true)
+      else if (!input.value.trim()) this.editor.removeLink()
+      this.closePopover()
+    }
+    const input = this.createPopInput(doc, 'url', lp?.placeholder || 'https://example.com', lp?.urlLabel || 'Link URL', commit)
+    input.value = this.lastState?.link || ''
+    this.popoverEl.append(input, this.createPopBtn(doc, lp?.apply || 'Apply', commit, true))
     if (this.lastState?.link) {
-      const unlinkBtn = doc.createElement('button')
-      unlinkBtn.type = 'button'
-      unlinkBtn.className = 'wysiwyg-popover-btn'
-      unlinkBtn.textContent = lp?.unlink || 'Unlink'
-      unlinkBtn.addEventListener('click', () => {
+      this.popoverEl.appendChild(this.createPopBtn(doc, lp?.unlink || 'Unlink', () => {
         this.editor.removeLink()
         this.closePopover()
-      })
-      this.popoverEl.appendChild(unlinkBtn)
+      }))
     }
-
-    const cancelBtn = doc.createElement('button')
-    cancelBtn.type = 'button'
-    cancelBtn.className = 'wysiwyg-popover-btn'
-    cancelBtn.textContent = '×'
+    const cancelBtn = this.createPopBtn(doc, '×', () => this.closePopover())
     cancelBtn.setAttribute('aria-label', lp?.close || 'Close link popover')
-    cancelBtn.addEventListener('click', () => this.closePopover())
     this.popoverEl.appendChild(cancelBtn)
-
     input.focus()
   }
 
   public toggleColorPopover(kind: 'color' | 'highlight'): void {
-    if (this.activePopover === kind) {
-      this.closePopover()
-      return
-    }
-    this.config.onSaveSelection()
-    this.activePopover = kind
-    const doc = this.editor.root.ownerDocument
-    this.popoverEl.replaceChildren()
-    this.popoverEl.hidden = false
-
+    const doc = this.openPopover(kind)
+    if (!doc) return
     const colors = kind === 'color' ? TEXT_COLORS : HIGHLIGHT_COLORS
     const grid = doc.createElement('div')
     grid.className = 'wysiwyg-swatch-grid'
-
     for (const c of colors) {
       const swatch = doc.createElement('button')
       swatch.type = 'button'
@@ -627,72 +611,34 @@ export class WysiwygToolbar {
       })
       grid.appendChild(swatch)
     }
-
-    const clearBtn = doc.createElement('button')
-    clearBtn.type = 'button'
-    clearBtn.className = 'wysiwyg-popover-btn'
-    clearBtn.textContent = 'Reset'
-    clearBtn.addEventListener('mousedown', e => e.preventDefault())
-    clearBtn.addEventListener('click', () => {
+    this.popoverEl.append(grid, this.createPopBtn(doc, 'Reset', () => {
       if (kind === 'color') this.editor.setColor(null)
       else this.editor.setHighlight(null)
       this.closePopover()
-    })
-
-    this.popoverEl.append(grid, clearBtn)
+    }, false, true))
   }
 
   public toggleCalloutPopover(): void {
-    if (this.activePopover === 'callout') {
-      this.closePopover()
-      return
-    }
-    this.config.onSaveSelection()
-    this.activePopover = 'callout'
-    const doc = this.editor.root.ownerDocument
-    this.popoverEl.replaceChildren()
-    this.popoverEl.hidden = false
-
+    const doc = this.openPopover('callout')
+    if (!doc) return
     for (const ct of CALLOUT_TYPES) {
-      const btn = doc.createElement('button')
-      btn.type = 'button'
-      btn.className = 'wysiwyg-popover-btn'
-      btn.textContent = ct
-      btn.addEventListener('mousedown', e => e.preventDefault())
-      btn.addEventListener('click', () => {
+      this.popoverEl.appendChild(this.createPopBtn(doc, ct, () => {
         this.editor.insertCallout(ct)
         this.closePopover()
-      })
-      this.popoverEl.appendChild(btn)
+      }, false, true))
     }
   }
 
   public toggleTablePopover(): void {
-    if (this.activePopover === 'table') {
-      this.closePopover()
-      return
-    }
-    this.config.onSaveSelection()
-    this.activePopover = 'table'
-    const doc = this.editor.root.ownerDocument
-    this.popoverEl.replaceChildren()
-    this.popoverEl.hidden = false
-
-    const inTable = Boolean(this.lastState?.inTable)
-    if (!inTable) {
-      const insertBtn = doc.createElement('button')
-      insertBtn.type = 'button'
-      insertBtn.className = 'wysiwyg-popover-btn wysiwyg-popover-btn--primary'
-      insertBtn.textContent = 'Insert 3×3 Table'
-      insertBtn.addEventListener('mousedown', e => e.preventDefault())
-      insertBtn.addEventListener('click', () => {
+    const doc = this.openPopover('table')
+    if (!doc) return
+    if (!this.lastState?.inTable) {
+      this.popoverEl.appendChild(this.createPopBtn(doc, 'Insert 3×3 Table', () => {
         this.editor.insertTable(3, 3)
         this.closePopover()
-      })
-      this.popoverEl.appendChild(insertBtn)
+      }, true, true))
       return
     }
-
     const actions: Array<[string, Parameters<WysiwygEditorInstance['tableAction']>[0]]> = [
       ['+ Row', 'addRowAfter'],
       ['− Row', 'deleteRow'],
@@ -701,17 +647,38 @@ export class WysiwygToolbar {
       ['Delete', 'deleteTable'],
     ]
     for (const [label, act] of actions) {
-      const btn = doc.createElement('button')
-      btn.type = 'button'
-      btn.className = 'wysiwyg-popover-btn'
-      btn.textContent = label
-      btn.addEventListener('mousedown', e => e.preventDefault())
-      btn.addEventListener('click', () => {
+      this.popoverEl.appendChild(this.createPopBtn(doc, label, () => {
         this.editor.tableAction(act)
         this.closePopover()
-      })
-      this.popoverEl.appendChild(btn)
+      }, false, true))
     }
+  }
+
+  public toggleImagePopover(): void {
+    const doc = this.openPopover('image')
+    if (!doc) return
+    const commit = (): void => {
+      if (srcInput.value.trim()) {
+        this.editor.insertImage({ src: srcInput.value.trim(), alt: altInput.value.trim() || undefined })
+      }
+      this.closePopover()
+    }
+    const srcInput = this.createPopInput(doc, 'url', 'Image URL (https://...)', 'Image URL', commit)
+    const altInput = this.createPopInput(doc, 'text', 'Alt text', 'Image alt text', commit)
+    this.popoverEl.append(srcInput, altInput, this.createPopBtn(doc, 'Insert', commit, true))
+    srcInput.focus()
+  }
+
+  public toggleEmbedPopover(): void {
+    const doc = this.openPopover('embed')
+    if (!doc) return
+    const commit = (): void => {
+      if (input.value.trim()) this.editor.insertEmbed(input.value.trim())
+      this.closePopover()
+    }
+    const input = this.createPopInput(doc, 'url', 'YouTube, Vimeo, Loom, or MP4 URL', 'Embed URL', commit)
+    this.popoverEl.append(input, this.createPopBtn(doc, 'Embed', commit, true))
+    input.focus()
   }
 
   public destroy(): void {

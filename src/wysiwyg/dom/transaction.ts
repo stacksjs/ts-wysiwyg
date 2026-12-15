@@ -4,11 +4,12 @@
  * Safari, Firefox, Happy-DOM, and WKWebView.
  */
 
-import type { BlockType, CalloutType, InlineMark, ListType, SelectionFormatState, TableAction, TextAlign } from '../types'
+import type { BlockType, CalloutType, ImageInsertOptions, InlineMark, ListType, SelectionFormatState, TableAction, TextAlign, TocItem } from '../types'
 import type { SelectionBookmark } from './history'
 import { DEFAULT_FONT_SIZE, ZERO_WIDTH_ANCHOR } from '../../markdown'
+import { normalizeUrl } from '../sanitize'
 
-const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'LI', 'TD', 'TH'])
+const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'LI', 'TD', 'TH', 'SUMMARY'])
 
 const MARK_TAG: Record<InlineMark, string> = {
   bold: 'STRONG',
@@ -16,6 +17,8 @@ const MARK_TAG: Record<InlineMark, string> = {
   underline: 'U',
   strike: 'S',
   code: 'CODE',
+  subscript: 'SUB',
+  superscript: 'SUP',
 }
 
 const CLASS_TO_SIZE: Record<string, number> = {
@@ -250,6 +253,10 @@ export function matchesMarkElement(el: HTMLElement, mark: InlineMark): boolean {
       return tag === 'S' || tag === 'DEL' || tag === 'STRIKE' || /text-decoration(?:-line)?\s*:[^;]*line-through/i.test(style)
     case 'code':
       return tag === 'CODE' && el.parentElement?.tagName !== 'PRE'
+    case 'subscript':
+      return tag === 'SUB'
+    case 'superscript':
+      return tag === 'SUP'
   }
 }
 
@@ -262,25 +269,26 @@ export function hasMarkAncestor(node: Node | null, surface: HTMLElement, mark: I
   return false
 }
 
+function getCollapsedTarget(range: Range): Node {
+  let target: Node = range.startContainer
+  if (target.nodeType === 1 && range.startOffset < target.childNodes.length) {
+    const child = target.childNodes[range.startOffset]!
+    if (child.nodeType === 1 && (child as HTMLElement).tagName !== 'BR') target = child
+  }
+  return target
+}
+
+function getEffectiveSlices(range: Range): TextSlice[] {
+  const nonEmpty = collectSelectedTextSlices(range).filter(item => item.text.replaceAll(ZERO_WIDTH_ANCHOR, '').length > 0)
+  const meaningful = nonEmpty.filter(item => /\S/.test(item.text.replaceAll(ZERO_WIDTH_ANCHOR, '')))
+  return meaningful.length > 0 ? meaningful : nonEmpty
+}
+
 export function isMarkActive(surface: HTMLElement, range: Range | null, mark: InlineMark): boolean {
   if (!isRangeInSurface(range, surface)) return false
-
-  if (range.collapsed) {
-    let target: Node | null = range.startContainer
-    if (target.nodeType === 1 && range.startOffset < target.childNodes.length) {
-      const child = target.childNodes[range.startOffset]!
-      if (child.nodeType === 1 && (child as HTMLElement).tagName !== 'BR') target = child
-    }
-    return hasMarkAncestor(target, surface, mark)
-  }
-
-  const slices = collectSelectedTextSlices(range)
-  const nonEmpty = slices.filter(item => item.text.replaceAll(ZERO_WIDTH_ANCHOR, '').length > 0)
-  const meaningful = nonEmpty.filter(item => /\S/.test(item.text.replaceAll(ZERO_WIDTH_ANCHOR, '')))
-  const targets = meaningful.length > 0 ? meaningful : nonEmpty
-  if (targets.length === 0) return false
-
-  return targets.every(item => hasMarkAncestor(item.node, surface, mark))
+  if (range.collapsed) return hasMarkAncestor(getCollapsedTarget(range), surface, mark)
+  const targets = getEffectiveSlices(range)
+  return targets.length > 0 && targets.every(item => hasMarkAncestor(item.node, surface, mark))
 }
 
 /**
@@ -308,35 +316,23 @@ export function isolateNodeFromAncestor(
 
     if (!matchEl || !matchEl.parentNode) break
 
+    const splitAround = (parent: HTMLElement, child: Node): void => {
+      const before = parent.cloneNode(false) as HTMLElement
+      while (parent.firstChild && parent.firstChild !== child) before.appendChild(parent.firstChild)
+      if (before.firstChild) parent.before(before)
+      const after = parent.cloneNode(false) as HTMLElement
+      while (child.nextSibling) after.appendChild(child.nextSibling)
+      if (after.firstChild) parent.after(after)
+    }
+
     // Split intermediate inline wrappers between `branch` and `matchEl`
     while (branch.parentNode && branch.parentNode !== matchEl) {
       const parentEl = branch.parentNode as HTMLElement
-      const before = parentEl.cloneNode(false) as HTMLElement
-      while (parentEl.firstChild && parentEl.firstChild !== branch) {
-        before.appendChild(parentEl.firstChild)
-      }
-      if (before.firstChild) parentEl.before(before)
-
-      const after = parentEl.cloneNode(false) as HTMLElement
-      while (branch.nextSibling) {
-        after.appendChild(branch.nextSibling)
-      }
-      if (after.firstChild) parentEl.after(after)
+      splitAround(parentEl, branch)
       branch = parentEl
     }
 
-    const beforeMatch = matchEl.cloneNode(false) as HTMLElement
-    while (matchEl.firstChild && matchEl.firstChild !== branch) {
-      beforeMatch.appendChild(matchEl.firstChild)
-    }
-    if (beforeMatch.firstChild) matchEl.before(beforeMatch)
-
-    const afterMatch = matchEl.cloneNode(false) as HTMLElement
-    while (branch.nextSibling) {
-      afterMatch.appendChild(branch.nextSibling)
-    }
-    if (afterMatch.firstChild) matchEl.after(afterMatch)
-
+    splitAround(matchEl, branch)
     matchEl.replaceWith(branch)
   }
 }
@@ -352,7 +348,7 @@ function sameInlineElement(a: HTMLElement, b: HTMLElement): boolean {
   return true
 }
 
-const MERGEABLE_INLINE = new Set(['STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'CODE', 'SPAN', 'MARK', 'A'])
+const MERGEABLE_INLINE = new Set(['STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'CODE', 'SUB', 'SUP', 'SPAN', 'MARK', 'A'])
 
 export function normalizeInlineElements(surface: HTMLElement): void {
   const walk = (parent: Element): void => {
@@ -575,19 +571,11 @@ export function readFontSizeState(
     return { fontSize: defaultSize, stepBase: defaultSize }
   }
   if (range.collapsed) {
-    let target: Node | null = range.startContainer
-    if (target.nodeType === 1 && range.startOffset < target.childNodes.length) {
-      const child = target.childNodes[range.startOffset]!
-      if (child.nodeType === 1 && (child as HTMLElement).tagName !== 'BR') target = child
-    }
-    const size = resolveNodeFontSize(target, surface, defaultSize)
+    const size = resolveNodeFontSize(getCollapsedTarget(range), surface, defaultSize)
     return { fontSize: size, stepBase: size }
   }
 
-  const slices = collectSelectedTextSlices(range)
-  const nonEmpty = slices.filter(item => item.text.replaceAll(ZERO_WIDTH_ANCHOR, '').length > 0)
-  const meaningful = nonEmpty.filter(item => /\S/.test(item.text.replaceAll(ZERO_WIDTH_ANCHOR, '')))
-  const targets = meaningful.length > 0 ? meaningful : nonEmpty
+  const targets = getEffectiveSlices(range)
   if (targets.length === 0) {
     const size = resolveNodeFontSize(range.startContainer, surface, defaultSize)
     return { fontSize: size, stepBase: size }
@@ -616,37 +604,27 @@ export function applyFontSize(
 
   if (range.collapsed) {
     const baseSize = blockDefaultFontSize(range.startContainer, surface, defaultSize)
+    let zws: Text
     if (range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR) {
-      const zws = range.startContainer as Text
-      isolateNodeFromAncestor(zws, surface, el => isSizedSpan(el))
-      if (targetSize !== baseSize) {
-        const wrapper = createSizedSpan(doc, targetSize, inlineStyles)
-        zws.replaceWith(wrapper)
-        wrapper.appendChild(zws)
-      }
-      const next = doc.createRange()
-      next.setStart(zws, zws.data.length)
-      next.collapse(true)
-      setSelectionRange(surface, next)
-      return false
-    }
-
-    const block = findBlockElement(range.startContainer, surface)
-    if (block && block.childNodes.length === 1 && block.firstChild?.nodeName === 'BR') {
-      block.firstChild.remove()
-      range.setStart(block, 0)
-      range.collapse(true)
-    }
-
-    const zws = doc.createTextNode(ZERO_WIDTH_ANCHOR)
-    if (range.startContainer.nodeType === 3) {
-      const txt = range.startContainer as Text
-      if (range.startOffset === 0) txt.before(zws)
-      else if (range.startOffset >= txt.data.length) txt.after(zws)
-      else txt.splitText(range.startOffset).before(zws)
+      zws = range.startContainer as Text
     }
     else {
-      range.insertNode(zws)
+      const block = findBlockElement(range.startContainer, surface)
+      if (block && block.childNodes.length === 1 && block.firstChild?.nodeName === 'BR') {
+        block.firstChild.remove()
+        range.setStart(block, 0)
+        range.collapse(true)
+      }
+      zws = doc.createTextNode(ZERO_WIDTH_ANCHOR)
+      if (range.startContainer.nodeType === 3) {
+        const txt = range.startContainer as Text
+        if (range.startOffset === 0) txt.before(zws)
+        else if (range.startOffset >= txt.data.length) txt.after(zws)
+        else txt.splitText(range.startOffset).before(zws)
+      }
+      else {
+        range.insertNode(zws)
+      }
     }
 
     isolateNodeFromAncestor(zws, surface, el => isSizedSpan(el))
@@ -686,9 +664,13 @@ export function applyFontSize(
 // Text Color & Highlight
 // ---------------------------------------------------------------------------
 
-export function applyColor(surface: HTMLElement, range: Range, color: string | null): boolean {
+function applyInlineWrapper(
+  surface: HTMLElement,
+  range: Range,
+  predicate: (el: HTMLElement) => boolean,
+  createWrapper: ((doc: Document) => HTMLElement) | null,
+): boolean {
   const doc = surface.ownerDocument
-  const isColorSpan = (el: HTMLElement): boolean => el.tagName === 'SPAN' && (el.hasAttribute('data-color') || Boolean(el.style.color))
 
   if (range.collapsed) {
     const zws = range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR
@@ -698,13 +680,11 @@ export function applyColor(surface: HTMLElement, range: Range, color: string | n
           range.insertNode(marker)
           return marker
         })()
-    isolateNodeFromAncestor(zws, surface, isColorSpan)
-    if (color) {
-      const span = doc.createElement('span')
-      span.setAttribute('data-color', color)
-      span.style.color = color
-      zws.replaceWith(span)
-      span.appendChild(zws)
+    isolateNodeFromAncestor(zws, surface, predicate)
+    if (createWrapper) {
+      const wrap = createWrapper(doc)
+      zws.replaceWith(wrap)
+      wrap.appendChild(zws)
     }
     const next = doc.createRange()
     next.setStart(zws, zws.data.length)
@@ -718,13 +698,11 @@ export function applyColor(surface: HTMLElement, range: Range, color: string | n
   const bookmark = createBookmark(surface, range)
 
   for (const textNode of textNodes) {
-    isolateNodeFromAncestor(textNode, surface, isColorSpan)
-    if (color) {
-      const span = doc.createElement('span')
-      span.setAttribute('data-color', color)
-      span.style.color = color
-      textNode.replaceWith(span)
-      span.appendChild(textNode)
+    isolateNodeFromAncestor(textNode, surface, predicate)
+    if (createWrapper) {
+      const wrap = createWrapper(doc)
+      textNode.replaceWith(wrap)
+      wrap.appendChild(textNode)
     }
   }
 
@@ -733,51 +711,36 @@ export function applyColor(surface: HTMLElement, range: Range, color: string | n
   return true
 }
 
+export function applyColor(surface: HTMLElement, range: Range, color: string | null): boolean {
+  return applyInlineWrapper(
+    surface,
+    range,
+    el => el.tagName === 'SPAN' && (el.hasAttribute('data-color') || Boolean(el.style.color)),
+    color
+      ? (doc) => {
+          const span = doc.createElement('span')
+          span.setAttribute('data-color', color)
+          span.style.color = color
+          return span
+        }
+      : null,
+  )
+}
+
 export function applyHighlight(surface: HTMLElement, range: Range, color: string | null): boolean {
-  const doc = surface.ownerDocument
-  const isMark = (el: HTMLElement): boolean => el.tagName === 'MARK'
-
-  if (range.collapsed) {
-    const zws = range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR
-      ? (range.startContainer as Text)
-      : (() => {
-          const marker = doc.createTextNode(ZERO_WIDTH_ANCHOR)
-          range.insertNode(marker)
-          return marker
-        })()
-    isolateNodeFromAncestor(zws, surface, isMark)
-    if (color) {
-      const mark = doc.createElement('mark')
-      mark.setAttribute('data-highlight', color)
-      mark.style.backgroundColor = color
-      zws.replaceWith(mark)
-      mark.appendChild(zws)
-    }
-    const next = doc.createRange()
-    next.setStart(zws, zws.data.length)
-    next.collapse(true)
-    setSelectionRange(surface, next)
-    return false
-  }
-
-  const textNodes = splitRangeTextBoundaries(range)
-  if (textNodes.length === 0) return false
-  const bookmark = createBookmark(surface, range)
-
-  for (const textNode of textNodes) {
-    isolateNodeFromAncestor(textNode, surface, isMark)
-    if (color) {
-      const mark = doc.createElement('mark')
-      mark.setAttribute('data-highlight', color)
-      mark.style.backgroundColor = color
-      textNode.replaceWith(mark)
-      mark.appendChild(textNode)
-    }
-  }
-
-  normalizeInlineElements(surface)
-  restoreBookmark(surface, bookmark)
-  return true
+  return applyInlineWrapper(
+    surface,
+    range,
+    el => el.tagName === 'MARK',
+    color
+      ? (doc) => {
+          const mark = doc.createElement('mark')
+          mark.setAttribute('data-highlight', color)
+          mark.style.backgroundColor = color
+          return mark
+        }
+      : null,
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -1108,23 +1071,7 @@ export function setAlignment(surface: HTMLElement, range: Range, align: TextAlig
 }
 
 export function insertHorizontalRule(surface: HTMLElement, range: Range): boolean {
-  const doc = surface.ownerDocument
-  const top = findTopLevelChild(range.startContainer, surface)
-  const hr = doc.createElement('hr')
-  const nextP = doc.createElement('p')
-  nextP.appendChild(doc.createElement('br'))
-
-  if (top) {
-    top.after(hr, nextP)
-  }
-  else {
-    surface.append(hr, nextP)
-  }
-
-  const next = doc.createRange()
-  next.setStart(nextP, 0)
-  next.collapse(true)
-  setSelectionRange(surface, next)
+  insertBlockWithTrailingP(surface, range, surface.ownerDocument.createElement('hr'))
   return true
 }
 
@@ -1183,14 +1130,19 @@ export function performTableAction(surface: HTMLElement, range: Range, action: T
   const table = findAncestorTag(range.startContainer, surface, 'TABLE') as HTMLTableElement | null
   if (!table) return false
 
+  const focusStart = (target: Element | undefined): void => {
+    if (!target) return
+    const next = doc.createRange()
+    next.setStart(target, 0)
+    next.collapse(true)
+    setSelectionRange(surface, next)
+  }
+
   if (action === 'deleteTable') {
     const p = doc.createElement('p')
     p.appendChild(doc.createElement('br'))
     table.replaceWith(p)
-    const next = doc.createRange()
-    next.setStart(p, 0)
-    next.collapse(true)
-    setSelectionRange(surface, next)
+    focusStart(p)
     return true
   }
 
@@ -1206,26 +1158,16 @@ export function performTableAction(surface: HTMLElement, range: Range, action: T
       newRow.appendChild(td)
     }
     if (action === 'addRowBefore') row.before(newRow)
-    else {
-      if (row.parentElement?.tagName === 'THEAD') {
-        let tbody = table.querySelector('tbody')
-        if (!tbody) {
-          tbody = doc.createElement('tbody')
-          table.appendChild(tbody)
-        }
-        tbody.prepend(newRow)
+    else if (row.parentElement?.tagName === 'THEAD') {
+      let tbody = table.querySelector('tbody')
+      if (!tbody) {
+        tbody = doc.createElement('tbody')
+        table.appendChild(tbody)
       }
-      else {
-        row.after(newRow)
-      }
+      tbody.prepend(newRow)
     }
-    const targetCell = newRow.children[Math.min(colIndex, newRow.children.length - 1)]
-    if (targetCell) {
-      const next = doc.createRange()
-      next.setStart(targetCell, 0)
-      next.collapse(true)
-      setSelectionRange(surface, next)
-    }
+    else row.after(newRow)
+    focusStart(newRow.children[Math.min(colIndex, newRow.children.length - 1)])
     return true
   }
 
@@ -1235,45 +1177,25 @@ export function performTableAction(surface: HTMLElement, range: Range, action: T
     const rowIdx = allRows.indexOf(row)
     const fallbackRow = allRows[rowIdx + 1] || allRows[rowIdx - 1]
     row.remove()
-    const targetCell = fallbackRow?.children[Math.min(colIndex, fallbackRow.children.length - 1)]
-    if (targetCell) {
-      const next = doc.createRange()
-      next.setStart(targetCell, 0)
-      next.collapse(true)
-      setSelectionRange(surface, next)
-    }
+    focusStart(fallbackRow?.children[Math.min(colIndex, fallbackRow.children.length - 1)])
     return true
   }
 
   if (action === 'addColAfter' || action === 'addColBefore') {
     for (const tr of Array.from(table.querySelectorAll('tr'))) {
-      const isHead = tr.parentElement?.tagName === 'THEAD'
-      const newCell = doc.createElement(isHead ? 'th' : 'td')
+      const newCell = doc.createElement(tr.parentElement?.tagName === 'THEAD' ? 'th' : 'td')
       newCell.appendChild(doc.createElement('br'))
       const ref = tr.children[colIndex]
-      if (ref) {
-        if (action === 'addColBefore') ref.before(newCell)
-        else ref.after(newCell)
-      }
-      else {
-        tr.appendChild(newCell)
-      }
+      if (ref) action === 'addColBefore' ? ref.before(newCell) : ref.after(newCell)
+      else tr.appendChild(newCell)
     }
     return true
   }
 
   if (action === 'deleteCol') {
     if (colCount <= 1) return performTableAction(surface, range, 'deleteTable')
-    for (const tr of Array.from(table.querySelectorAll('tr'))) {
-      tr.children[colIndex]?.remove()
-    }
-    const targetCell = row.children[Math.min(colIndex, row.children.length - 1)]
-    if (targetCell) {
-      const next = doc.createRange()
-      next.setStart(targetCell, 0)
-      next.collapse(true)
-      setSelectionRange(surface, next)
-    }
+    for (const tr of Array.from(table.querySelectorAll('tr'))) tr.children[colIndex]?.remove()
+    focusStart(row.children[Math.min(colIndex, row.children.length - 1)])
     return true
   }
 
@@ -1283,7 +1205,7 @@ export function performTableAction(surface: HTMLElement, range: Range, action: T
 export function clearFormatting(surface: HTMLElement, range: Range): boolean {
   const bookmark = createBookmark(surface, range)
   const isFormattingWrapper = (el: HTMLElement): boolean =>
-    ['STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'STRIKE', 'CODE', 'MARK', 'SPAN', 'A'].includes(el.tagName)
+    ['STRONG', 'B', 'EM', 'I', 'U', 'S', 'DEL', 'STRIKE', 'CODE', 'SUB', 'SUP', 'MARK', 'SPAN', 'A'].includes(el.tagName)
     && el.parentElement?.tagName !== 'PRE'
 
   if (!range.collapsed) {
@@ -1311,16 +1233,259 @@ export function stripEmptyAnchors(html: string): string {
   let prev = ''
   while (cleaned !== prev) {
     prev = cleaned
-    cleaned = cleaned.replace(/<(strong|b|em|i|u|s|del|code|mark|span)\b[^>]*><\/\1>/gi, '')
+    cleaned = cleaned.replace(/<(strong|b|em|i|u|s|del|code|sub|sup|mark|span)\b[^>]*><\/\1>/gi, '')
   }
   return cleaned
+}
+
+/** Indent the current `<li>` into a nested list inside its previous sibling `<li>`. */
+export function indentListItem(surface: HTMLElement, range: Range): boolean {
+  const li = findAncestorTag(range.startContainer, surface, 'LI')
+  const list = li?.parentElement
+  if (!li || !list || (list.tagName !== 'UL' && list.tagName !== 'OL')) return false
+  const prevLi = li.previousElementSibling
+  if (!prevLi || prevLi.tagName !== 'LI') return false
+
+  const doc = surface.ownerDocument
+  const bookmark = createBookmark(surface, range)
+  let subList = Array.from(prevLi.children).find(el => el.tagName === list.tagName) as HTMLElement | undefined
+  if (!subList) {
+    subList = doc.createElement(list.tagName.toLowerCase())
+    if (list.getAttribute('data-task-list') === 'true') subList.setAttribute('data-task-list', 'true')
+    prevLi.appendChild(subList)
+  }
+  subList.appendChild(li)
+  restoreBookmark(surface, bookmark)
+  return true
+}
+
+/** Outdent the current `<li>` one level up (or convert a top-level `<li>` into a `<p>`). */
+export function outdentListItem(surface: HTMLElement, range: Range): boolean {
+  const li = findAncestorTag(range.startContainer, surface, 'LI')
+  const list = li?.parentElement
+  if (!li || !list || (list.tagName !== 'UL' && list.tagName !== 'OL')) return false
+
+  const doc = surface.ownerDocument
+  const bookmark = createBookmark(surface, range)
+  const parentLi = list.parentElement
+  if (parentLi && parentLi.tagName === 'LI' && parentLi.parentElement) {
+    // Move any trailing siblings of `li` into a nested sub-list inside `li`
+    const trailing: Element[] = []
+    let next = li.nextElementSibling
+    while (next) {
+      trailing.push(next)
+      next = next.nextElementSibling
+    }
+    if (trailing.length > 0) {
+      const sub = doc.createElement(list.tagName.toLowerCase())
+      if (list.getAttribute('data-task-list') === 'true') sub.setAttribute('data-task-list', 'true')
+      for (const t of trailing) sub.appendChild(t)
+      li.appendChild(sub)
+    }
+    parentLi.after(li)
+    if (list.children.length === 0) list.remove()
+    restoreBookmark(surface, bookmark)
+    return true
+  }
+
+  // Top-level list item -> unwrap into `<p>`
+  const p = doc.createElement('p')
+  const span = li.querySelector(':scope > span')
+  if (li.hasAttribute('data-checked') && span) {
+    while (span.firstChild) p.appendChild(span.firstChild)
+  }
+  else {
+    for (const child of Array.from(li.childNodes)) {
+      if (child.nodeType === 1 && (child as HTMLElement).tagName === 'INPUT') continue
+      p.appendChild(child)
+    }
+  }
+  if (!p.firstChild) p.appendChild(doc.createElement('br'))
+  if (list.children.length === 1) list.replaceWith(p)
+  else {
+    li.remove()
+    list.after(p)
+  }
+  restoreBookmark(surface, bookmark)
+  return true
+}
+
+/** Convert block to `<p>` when Backspace is pressed at offset 0 of a heading, blockquote, callout, empty pre, or list item. */
+export function unwrapBlockOnBackspace(surface: HTMLElement, range: Range): boolean {
+  if (!range.collapsed) return false
+  const block = findBlockElement(range.startContainer, surface)
+  if (!block || block === surface) return false
+
+  // Verify caret is strictly at start offset 0 of the block
+  const probe = surface.ownerDocument.createRange()
+  probe.setStart(block, 0)
+  probe.setEnd(range.startContainer, range.startOffset)
+  if (probe.toString().replaceAll(ZERO_WIDTH_ANCHOR, '').length > 0) return false
+
+  const li = block.tagName === 'LI' ? block : findAncestorTag(block, surface, 'LI')
+  if (li) {
+    return outdentListItem(surface, range)
+  }
+
+  if (/^H[1-6]$/.test(block.tagName)) {
+    return setBlockType(surface, range, 'p')
+  }
+
+  if (block.tagName === 'PRE') {
+    if ((block.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, '').trim() !== '') return false
+    return setBlockType(surface, range, 'p')
+  }
+
+  const bq = findAncestorTag(block, surface, 'BLOCKQUOTE')
+  const callout = block.closest('[data-callout]') as HTMLElement | null
+  const container = bq || (callout && surface.contains(callout) ? callout : null)
+  if (container && container.firstElementChild === block) {
+    const doc = surface.ownerDocument
+    const p = doc.createElement('p')
+    while (block.firstChild) p.appendChild(block.firstChild)
+    if (!p.firstChild) p.appendChild(doc.createElement('br'))
+    if (container.children.length <= 1) container.replaceWith(p)
+    else {
+      block.remove()
+      container.before(p)
+    }
+    const next = doc.createRange()
+    next.setStart(p, 0)
+    next.collapse(true)
+    setSelectionRange(surface, next)
+    return true
+  }
+
+  return false
+}
+
+function insertBlockWithTrailingP(surface: HTMLElement, range: Range, el: HTMLElement, focusTarget?: HTMLElement): void {
+  const doc = surface.ownerDocument
+  const p = doc.createElement('p')
+  p.appendChild(doc.createElement('br'))
+  const block = findBlockElement(range.startContainer, surface)
+  if (block && block !== surface) {
+    if ((block.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, '').trim() === '') block.replaceWith(el)
+    else block.after(el)
+  }
+  else {
+    surface.appendChild(el)
+  }
+  el.after(p)
+  const next = doc.createRange()
+  next.setStart(focusTarget || p, 0)
+  next.collapse(true)
+  setSelectionRange(surface, next)
+}
+
+/** Insert a semantic `<figure class="wysiwyg-image">` block with optional alt, caption, and width. */
+export function insertImageNode(surface: HTMLElement, range: Range, options: ImageInsertOptions): boolean {
+  const src = options.src.trim()
+  if (!src) return false
+  const safeSrc = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,/i.test(src) ? src : normalizeUrl(src)
+  if (!safeSrc) return false
+
+  const doc = surface.ownerDocument
+  const fig = doc.createElement('figure')
+  fig.className = 'wysiwyg-image'
+  const img = doc.createElement('img')
+  img.src = safeSrc
+  if (options.alt) img.alt = options.alt
+  if (options.width && /^\d+(?:%|px)$/.test(options.width)) {
+    img.setAttribute('data-width', options.width)
+    img.style.width = options.width
+  }
+  fig.appendChild(img)
+  if (options.caption) {
+    const cap = doc.createElement('figcaption')
+    cap.textContent = options.caption
+    fig.appendChild(cap)
+  }
+  insertBlockWithTrailingP(surface, range, fig)
+  return true
+}
+
+/** Parse a YouTube, Vimeo, Loom, or direct video URL into an embeddable descriptor. */
+export function parseEmbedUrl(raw: string): { kind: 'iframe' | 'video', embedSrc: string, href: string } | null {
+  const href = normalizeUrl(raw)
+  if (!href) return null
+  const yt = /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/i.exec(href)
+  if (yt) return { kind: 'iframe', embedSrc: `https://www.youtube-nocookie.com/embed/${yt[1]}`, href }
+  const vimeo = /vimeo\.com\/(?:video\/)?(\d+)/i.exec(href)
+  if (vimeo) return { kind: 'iframe', embedSrc: `https://player.vimeo.com/video/${vimeo[1]}`, href }
+  const loom = /loom\.com\/(?:share|embed)\/([a-f0-9]+)/i.exec(href)
+  if (loom) return { kind: 'iframe', embedSrc: `https://www.loom.com/embed/${loom[1]}`, href }
+  if (/\.(?:mp4|webm|ogg)(?:$|[?#])/i.test(href)) return { kind: 'video', embedSrc: href, href }
+  return null
+}
+
+/** Insert a responsive YouTube, Vimeo, Loom, or HTML5 video embed block. */
+export function insertEmbedNode(surface: HTMLElement, range: Range, url: string): boolean {
+  const parsed = parseEmbedUrl(url)
+  if (!parsed) return false
+
+  const doc = surface.ownerDocument
+  const fig = doc.createElement('figure')
+  fig.className = 'wysiwyg-embed'
+  fig.setAttribute('data-href', parsed.href)
+  const media = doc.createElement(parsed.kind)
+  media.src = parsed.embedSrc
+  if (parsed.kind === 'video') {
+    const videoEl = media as HTMLVideoElement
+    videoEl.controls = true
+  }
+  else {
+    media.setAttribute('allowfullscreen', '')
+    media.setAttribute('loading', 'lazy')
+  }
+  fig.appendChild(media)
+  insertBlockWithTrailingP(surface, range, fig)
+  return true
+}
+
+/** Insert a collapsible Notion/Tiptap-style `<details><summary>` toggle block. */
+export function insertDetailsBlock(surface: HTMLElement, range: Range, summaryText: string = 'Toggle heading'): boolean {
+  const doc = surface.ownerDocument
+  const details = doc.createElement('details')
+  details.className = 'wysiwyg-details'
+  details.setAttribute('open', '')
+  const summary = doc.createElement('summary')
+  summary.textContent = summaryText
+  const body = doc.createElement('p')
+  body.appendChild(doc.createElement('br'))
+  details.append(summary, body)
+  insertBlockWithTrailingP(surface, range, details, body)
+  return true
+}
+
+/** Extract a live Table of Contents from all `h1`–`h6` headings, assigning unique slug IDs. */
+export function extractToc(surface: HTMLElement): TocItem[] {
+  const used = new Map<string, number>()
+  const items: TocItem[] = []
+  const headings = surface.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')
+  for (const el of Array.from(headings)) {
+    const text = (el.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, '').trim()
+    if (!text) continue
+    const base = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'section'
+    const count = (used.get(base) ?? 0) + 1
+    used.set(base, count)
+    const id = count === 1 ? base : `${base}-${count}`
+    if (el.id !== id) el.id = id
+    items.push({
+      id,
+      level: Number(el.tagName[1]) as TocItem['level'],
+      text,
+      element: el,
+    })
+  }
+  return items
 }
 
 /** Read complete Google-Docs-compliant format state for the active selection. */
 export function readSelectionFormatState(
   surface: HTMLElement,
   range: Range | null,
-  options: { defaultFontSize: number, canUndo: boolean, canRedo: boolean },
+  options: { defaultFontSize: number, canUndo: boolean, canRedo: boolean, fullscreen?: boolean, sourceView?: boolean },
 ): SelectionFormatState {
   const inSurface = isRangeInSurface(range, surface)
   const activeRange = inSurface ? range : null
@@ -1330,6 +1495,8 @@ export function readSelectionFormatState(
   const underline = isMarkActive(surface, activeRange, 'underline')
   const strike = isMarkActive(surface, activeRange, 'strike')
   const code = isMarkActive(surface, activeRange, 'code')
+  const subscript = isMarkActive(surface, activeRange, 'subscript')
+  const superscript = isMarkActive(surface, activeRange, 'superscript')
 
   const { fontSize, stepBase } = readFontSizeState(surface, activeRange, options.defaultFontSize)
 
@@ -1381,6 +1548,8 @@ export function readSelectionFormatState(
     underline,
     strike,
     code,
+    subscript,
+    superscript,
     block,
     calloutType,
     list,
@@ -1394,5 +1563,7 @@ export function readSelectionFormatState(
     canUndo: options.canUndo,
     canRedo: options.canRedo,
     isCollapsed: activeRange ? activeRange.collapsed : true,
+    fullscreen: Boolean(options.fullscreen),
+    sourceView: Boolean(options.sourceView),
   }
 }

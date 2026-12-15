@@ -2,6 +2,41 @@ import type { BlockType, WysiwygEditorInstance } from './types'
 import { findBlockElement, getSelectionRange, setSelectionRange } from './dom/transaction'
 import { ZERO_WIDTH_ANCHOR } from '../markdown'
 
+const SMART_TYPOGRAPHY: Array<[RegExp, string]> = [
+  [/--$/, '—'],
+  [/\.\.\.$/, '…'],
+  [/->$/, '→'],
+  [/<-$/, '←'],
+  [/!=$/, '≠'],
+  [/\(c\)$/i, '©'],
+  [/\(tm\)$/i, '™'],
+  [/\(r\)$/i, '®'],
+]
+
+/** Replace trailing ASCII typography sequences (`--`, `...`, `->`, `(c)`) with Unicode symbols. */
+export function applySmartTypography(surface: HTMLElement): boolean {
+  const range = getSelectionRange(surface)
+  if (!range || !range.collapsed || range.startContainer.nodeType !== 3) return false
+  const textNode = range.startContainer as Text
+  const block = findBlockElement(textNode, surface)
+  if (block && (block.tagName === 'PRE' || block.tagName === 'CODE')) return false
+  if (textNode.parentElement?.tagName === 'CODE') return false
+
+  const before = textNode.data.slice(0, range.startOffset)
+  for (const [re, replacement] of SMART_TYPOGRAPHY) {
+    const m = re.exec(before)
+    if (!m) continue
+    const start = range.startOffset - m[0].length
+    textNode.data = textNode.data.slice(0, start) + replacement + textNode.data.slice(range.startOffset)
+    const next = surface.ownerDocument.createRange()
+    next.setStart(textNode, start + replacement.length)
+    next.collapse(true)
+    setSelectionRange(surface, next)
+    return true
+  }
+  return false
+}
+
 interface InlinePattern {
   re: RegExp
   tag: 'strong' | 'em' | 's' | 'code'

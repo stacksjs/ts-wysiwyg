@@ -1,6 +1,30 @@
 import type { WysiwygDocument, WysiwygJsonMark, WysiwygJsonNode } from './types'
 import { ZERO_WIDTH_ANCHOR } from '../markdown'
 
+const TAG_TO_MARK: Record<string, string> = {
+  STRONG: 'bold',
+  B: 'bold',
+  EM: 'italic',
+  I: 'italic',
+  U: 'underline',
+  S: 'strike',
+  DEL: 'strike',
+  STRIKE: 'strike',
+  CODE: 'code',
+  SUB: 'subscript',
+  SUP: 'superscript',
+}
+
+const MARK_TO_TAG: Record<string, string> = {
+  bold: 'strong',
+  italic: 'em',
+  underline: 'u',
+  strike: 's',
+  code: 'code',
+  subscript: 'sub',
+  superscript: 'sup',
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -32,11 +56,8 @@ function collectInline(node: Node, marks: WysiwygJsonMark[]): WysiwygJsonNode[] 
   }
 
   const nextMarks = marks.slice()
-  if (tag === 'STRONG' || tag === 'B') nextMarks.push({ type: 'bold' })
-  else if (tag === 'EM' || tag === 'I') nextMarks.push({ type: 'italic' })
-  else if (tag === 'U') nextMarks.push({ type: 'underline' })
-  else if (tag === 'S' || tag === 'DEL' || tag === 'STRIKE') nextMarks.push({ type: 'strike' })
-  else if (tag === 'CODE') nextMarks.push({ type: 'code' })
+  const simpleMark = TAG_TO_MARK[tag]
+  if (simpleMark) nextMarks.push({ type: simpleMark })
   else if (tag === 'A' && el.getAttribute('href')) {
     const attrs: Record<string, string> = { href: el.getAttribute('href')! }
     if (el.getAttribute('target')) attrs.target = el.getAttribute('target')!
@@ -128,6 +149,45 @@ function elementToBlock(el: HTMLElement): WysiwygJsonNode | null {
     }))
     return { type: 'table', content: rows }
   }
+  if (tag === 'DETAILS') {
+    const summaryEl = el.querySelector(':scope > summary')
+    const bodyNodes: WysiwygJsonNode[] = []
+    for (const child of Array.from(el.childNodes)) {
+      if (child === summaryEl) continue
+      if (child.nodeType === 1) {
+        const b = elementToBlock(child as HTMLElement)
+        if (b) bodyNodes.push(b)
+      }
+    }
+    return {
+      type: 'details',
+      attrs: {
+        summary: (summaryEl?.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, ''),
+        open: el.hasAttribute('open'),
+      },
+      content: bodyNodes,
+    }
+  }
+  if (tag === 'FIGURE') {
+    const img = el.querySelector('img')
+    if (img) {
+      const caption = el.querySelector('figcaption')?.textContent || ''
+      const width = img.getAttribute('data-width') || img.style.width || ''
+      return {
+        type: 'image',
+        attrs: {
+          src: img.getAttribute('src') || '',
+          ...(img.getAttribute('alt') ? { alt: img.getAttribute('alt')! } : {}),
+          ...(caption ? { caption } : {}),
+          ...(width ? { width } : {}),
+        },
+      }
+    }
+    const href = el.getAttribute('data-href') || el.querySelector('iframe, video')?.getAttribute('src') || ''
+    if (href) {
+      return { type: 'embed', attrs: { src: href } }
+    }
+  }
 
   const inline = collectInline(el, [])
   if (inline.length === 0) return null
@@ -169,11 +229,8 @@ function renderJsonNode(node: WysiwygJsonNode): string {
     case 'text': {
       let html = escapeHtml(node.text || '')
       for (const mark of node.marks || []) {
-        if (mark.type === 'bold') html = `<strong>${html}</strong>`
-        else if (mark.type === 'italic') html = `<em>${html}</em>`
-        else if (mark.type === 'underline') html = `<u>${html}</u>`
-        else if (mark.type === 'strike') html = `<s>${html}</s>`
-        else if (mark.type === 'code') html = `<code>${html}</code>`
+        const simpleTag = MARK_TO_TAG[mark.type]
+        if (simpleTag) html = `<${simpleTag}>${html}</${simpleTag}>`
         else if (mark.type === 'link' && mark.attrs?.href) {
           const target = mark.attrs.target ? ` target="${escapeHtml(String(mark.attrs.target))}"` : ''
           html = `<a href="${escapeHtml(String(mark.attrs.href))}"${target}>${html}</a>`
@@ -197,9 +254,22 @@ function renderJsonNode(node: WysiwygJsonNode): string {
       return '<br>'
     case 'image': {
       const src = escapeHtml(String(node.attrs?.src || ''))
+      if (!src) return ''
       const alt = escapeHtml(String(node.attrs?.alt || ''))
       const title = node.attrs?.title ? ` title="${escapeHtml(String(node.attrs.title))}"` : ''
-      return src ? `<img src="${src}" alt="${alt}"${title}>` : ''
+      const width = node.attrs?.width ? ` data-width="${escapeHtml(String(node.attrs.width))}" style="width: ${escapeHtml(String(node.attrs.width))}"` : ''
+      const caption = node.attrs?.caption ? `<figcaption>${escapeHtml(String(node.attrs.caption))}</figcaption>` : ''
+      return caption ? `<figure class="wysiwyg-image"><img src="${src}" alt="${alt}"${title}${width}>${caption}</figure>` : `<img src="${src}" alt="${alt}"${title}${width}>`
+    }
+    case 'details': {
+      const summary = escapeHtml(String(node.attrs?.summary || 'Toggle'))
+      const openAttr = node.attrs?.open ? ' open' : ''
+      const body = (node.content || []).map(renderJsonNode).join('') || '<p><br></p>'
+      return `<details class="wysiwyg-details"${openAttr}><summary>${summary}</summary>${body}</details>`
+    }
+    case 'embed': {
+      const src = escapeHtml(String(node.attrs?.src || ''))
+      return src ? `<figure class="wysiwyg-embed" data-href="${src}"><iframe src="${src}" frameborder="0" allowfullscreen></iframe></figure>` : ''
     }
     case 'heading': {
       const level = Math.min(6, Math.max(1, Number(node.attrs?.level || 2)))

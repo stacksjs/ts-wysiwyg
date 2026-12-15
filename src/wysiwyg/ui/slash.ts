@@ -3,23 +3,25 @@ import { findBlockElement, getSelectionRange, setSelectionRange } from '../dom/t
 import { ZERO_WIDTH_ANCHOR } from '../../markdown'
 
 export function createDefaultSlashCommands(): SlashCommandItem[] {
-  return [
-    { id: 'h1', label: 'Heading 1', description: 'Large section heading', keywords: ['title', 'heading', 'h1'], icon: 'H1', action: e => e.setBlock('h1') },
-    { id: 'h2', label: 'Heading 2', description: 'Medium section heading', keywords: ['subtitle', 'heading', 'h2'], icon: 'H2', action: e => e.setBlock('h2') },
-    { id: 'h3', label: 'Heading 3', description: 'Small section heading', keywords: ['heading', 'h3'], icon: 'H3', action: e => e.setBlock('h3') },
-    { id: 'h4', label: 'Heading 4', description: 'Minor heading', keywords: ['heading', 'h4'], icon: 'H4', action: e => e.setBlock('h4') },
-    { id: 'p', label: 'Paragraph', description: 'Plain body text', keywords: ['text', 'paragraph'], icon: '¶', action: e => e.setBlock('p') },
-    { id: 'bulletList', label: 'Bullet List', description: 'Unordered list', keywords: ['ul', 'list', 'bullet'], icon: '•', action: e => e.toggleList('ul') },
-    { id: 'orderedList', label: 'Numbered List', description: 'Ordered list', keywords: ['ol', 'list', 'number'], icon: '1.', action: e => e.toggleList('ol') },
-    { id: 'taskList', label: 'Task Checklist', description: 'Track tasks with checkboxes', keywords: ['todo', 'check', 'task'], icon: '☑', action: e => e.toggleList('task') },
-    { id: 'blockquote', label: 'Blockquote', description: 'Capture a quote', keywords: ['quote', 'blockquote'], icon: '❝', action: e => e.setBlock('blockquote') },
-    { id: 'callout-note', label: 'Callout (Note)', description: 'Highlighted info box', keywords: ['callout', 'note', 'info', 'alert'], icon: 'ℹ', action: e => e.insertCallout('NOTE') },
-    { id: 'callout-tip', label: 'Callout (Tip)', description: 'Helpful tip box', keywords: ['callout', 'tip', 'hint'], icon: '✦', action: e => e.insertCallout('TIP') },
-    { id: 'callout-warning', label: 'Callout (Warning)', description: 'Warning alert box', keywords: ['callout', 'warning', 'caution'], icon: '⚠', action: e => e.insertCallout('WARNING') },
-    { id: 'codeBlock', label: 'Code Block', description: 'Monospace code snippet', keywords: ['code', 'pre', 'snippet'], icon: '</>', action: e => e.insertCodeBlock() },
-    { id: 'table', label: 'Table', description: 'Insert a 3×3 table', keywords: ['table', 'grid'], icon: '⊞', action: e => e.insertTable(3, 3) },
-    { id: 'hr', label: 'Divider', description: 'Horizontal separator line', keywords: ['hr', 'divider', 'line', 'rule'], icon: '―', action: e => e.insertHr() },
+  const defs: Array<[string, string, string, string, string, (_e: WysiwygEditorInstance) => void]> = [
+    ['h1', 'Heading 1', 'Large section heading', 'title heading h1', 'H1', e => e.setBlock('h1')],
+    ['h2', 'Heading 2', 'Medium section heading', 'subtitle heading h2', 'H2', e => e.setBlock('h2')],
+    ['h3', 'Heading 3', 'Small section heading', 'heading h3', 'H3', e => e.setBlock('h3')],
+    ['h4', 'Heading 4', 'Minor heading', 'heading h4', 'H4', e => e.setBlock('h4')],
+    ['p', 'Paragraph', 'Plain body text', 'text paragraph', '¶', e => e.setBlock('p')],
+    ['bulletList', 'Bullet List', 'Unordered list', 'ul list bullet', '•', e => e.toggleList('ul')],
+    ['orderedList', 'Numbered List', 'Ordered list', 'ol list number', '1.', e => e.toggleList('ol')],
+    ['taskList', 'Task Checklist', 'Track tasks with checkboxes', 'todo check task', '☑', e => e.toggleList('task')],
+    ['blockquote', 'Blockquote', 'Capture a quote', 'quote blockquote', '❝', e => e.setBlock('blockquote')],
+    ['callout-note', 'Callout (Note)', 'Highlighted info box', 'callout note info alert', 'ℹ', e => e.insertCallout('NOTE')],
+    ['callout-tip', 'Callout (Tip)', 'Helpful tip box', 'callout tip hint', '✦', e => e.insertCallout('TIP')],
+    ['callout-warning', 'Callout (Warning)', 'Warning alert box', 'callout warning caution', '⚠', e => e.insertCallout('WARNING')],
+    ['codeBlock', 'Code Block', 'Monospace code snippet', 'code pre snippet', '</>', e => e.insertCodeBlock()],
+    ['details', 'Toggle List', 'Collapsible accordion block', 'toggle details accordion collapse', '▸', e => e.insertDetails()],
+    ['table', 'Table', 'Insert a 3×3 table', 'table grid', '⊞', e => e.insertTable(3, 3)],
+    ['hr', 'Divider', 'Horizontal separator line', 'hr divider line rule', '―', e => e.insertHr()],
   ]
+  return defs.map(([id, label, description, kw, icon, action]) => ({ id, label, description, keywords: kw.split(' '), icon, action }))
 }
 
 function fuzzyMatch(query: string, item: SlashCommandItem): boolean {

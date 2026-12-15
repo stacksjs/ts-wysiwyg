@@ -2,12 +2,14 @@ import type {
   BlockType,
   CalloutType,
   ContentFormat,
+  ImageInsertOptions,
   InlineMark,
   ListType,
   SelectionFormatState,
   SlashCommandItem,
   TableAction,
   TextAlign,
+  TocItem,
   WysiwygChangePayload,
   WysiwygDocument,
   WysiwygEditorInstance,
@@ -25,12 +27,18 @@ import {
   clearFormatting as clearFormattingDom,
   createBookmark,
   ensureSurfaceBlock,
+  extractToc,
   findAncestorTag,
   findBlockElement,
   getSelectionRange,
+  indentListItem,
+  insertDetailsBlock,
+  insertEmbedNode,
   insertHorizontalRule,
+  insertImageNode,
   insertTable as insertTableDom,
   isRangeInSurface,
+  outdentListItem,
   performTableAction,
   readSelectionFormatState,
   removeLink as removeLinkDom,
@@ -41,11 +49,12 @@ import {
   stripEmptyAnchors,
   toggleList as toggleListDom,
   toggleMark,
+  unwrapBlockOnBackspace,
 } from './dom/transaction'
 import { htmlToJson, jsonToHtml } from './json'
 import { DEFAULT_FONT_SIZE, FONT_SIZES, fromMarkdown, isEmptyHtml, toMarkdown, ZERO_WIDTH_ANCHOR } from '../markdown'
 import { cleanPastedHtml, isBareUrl, normalizeUrl, sanitizeHtml } from './sanitize'
-import { handleMarkdownShortcut } from './shortcuts'
+import { applySmartTypography, handleMarkdownShortcut } from './shortcuts'
 import { MediumPlusMenu } from './ui/plus'
 import { createDefaultSlashCommands, SlashCommandMenu } from './ui/slash'
 import { DEFAULT_FLOATING_TOOLBAR, DEFAULT_STATIC_TOOLBAR, WysiwygToolbar } from './ui/toolbar'
@@ -75,10 +84,17 @@ export class WysiwygEditor implements WysiwygEditorInstance {
   private markdownFontSizes: boolean
   private inlineStyles: boolean
   private markdownShortcutsEnabled: boolean
+  private smartTypographyEnabled: boolean
   private readOnly: boolean
   private disabled: boolean
   private maxLength: number | null
   private hiddenInput: HTMLTextAreaElement | null = null
+  private sourceEl: HTMLTextAreaElement | null = null
+  private fullscreen = false
+  private sourceView = false
+  private isComposing = false
+  private pasteAsPlainText = false
+  private lastTocKey = ''
   private toolbar: WysiwygToolbar | null = null
   private slashMenu: SlashCommandMenu | null = null
   private triggerMenu: TriggerMenu | null = null
@@ -89,19 +105,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
   private savedRange: Range | null = null
   private destroyed = false
   private suppressingChange = false
-
-  // Bound listeners for clean teardown
-  private onDocSelectionChange: () => void
-  private onSurfaceInput: (e: Event) => void
-  private onSurfaceBeforeInput: (e: InputEvent) => void
-  private onSurfaceKeyDown: (e: KeyboardEvent) => void
-  private onSurfaceKeyUp: () => void
-  private onSurfaceMouseUp: () => void
-  private onSurfacePaste: (e: ClipboardEvent) => void
-  private onSurfaceFocus: () => void
-  private onSurfaceBlur: () => void
-  private onSurfaceClick: (e: MouseEvent) => void
-  private onSurfaceChange: (e: Event) => void
+  private cleanups: Array<() => void> = []
 
   constructor(options: WysiwygOptions = {}) {
     this.options = options
@@ -112,6 +116,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     this.markdownFontSizes = options.markdownFontSizes !== false
     this.inlineStyles = options.inlineStyles !== false
     this.markdownShortcutsEnabled = options.markdownShortcuts !== false
+    this.smartTypographyEnabled = options.smartTypography ?? (this.mode !== 'toolbar')
     this.readOnly = Boolean(options.readOnly)
     this.disabled = Boolean(options.disabled)
     this.maxLength = typeof options.maxLength === 'number' && options.maxLength > 0 ? options.maxLength : null
@@ -213,40 +218,50 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     this.syncHiddenInput()
 
     // Bind events
-    this.onDocSelectionChange = () => this.handleSelectionChange()
-    this.onSurfaceInput = e => this.handleInput(e)
-    this.onSurfaceBeforeInput = e => this.handleBeforeInput(e)
-    this.onSurfaceKeyDown = e => this.handleKeyDown(e)
-    this.onSurfaceKeyUp = () => this.handleSelectionChange()
-    this.onSurfaceMouseUp = () => this.handleSelectionChange()
-    this.onSurfacePaste = e => this.handlePaste(e)
-    this.onSurfaceFocus = () => {
+    const on = <K extends keyof HTMLElementEventMap>(target: EventTarget, ev: K | string, fn: EventListener): void => {
+      target.addEventListener(ev, fn)
+      this.cleanups.push(() => target.removeEventListener(ev, fn))
+    }
+    const onSel = (): void => this.handleSelectionChange()
+    const onCb = (e: Event): void => this.handleSurfaceCheckbox(e)
+
+    on(doc, 'selectionchange', onSel)
+    on(surface, 'input', e => this.handleInput(e))
+    on(surface, 'beforeinput', e => this.handleBeforeInput(e as InputEvent))
+    on(surface, 'keydown', e => this.handleKeyDown(e as KeyboardEvent))
+    on(surface, 'keyup', onSel)
+    on(surface, 'mouseup', onSel)
+    on(surface, 'paste', e => this.handlePaste(e as ClipboardEvent))
+    on(surface, 'focus', () => {
       this.root.classList.add('is-focused')
       this.handleSelectionChange()
       this.options.onFocus?.(this)
-    }
-    this.onSurfaceBlur = () => {
+    })
+    on(surface, 'blur', () => {
       this.root.classList.remove('is-focused')
       this.options.onBlur?.(this)
-    }
-    this.onSurfaceClick = e => this.handleSurfaceCheckbox(e)
-    this.onSurfaceChange = e => this.handleSurfaceCheckbox(e)
-
-    doc.addEventListener('selectionchange', this.onDocSelectionChange)
-    surface.addEventListener('input', this.onSurfaceInput)
-    surface.addEventListener('beforeinput', this.onSurfaceBeforeInput as EventListener)
-    surface.addEventListener('keydown', this.onSurfaceKeyDown)
-    surface.addEventListener('keyup', this.onSurfaceKeyUp)
-    surface.addEventListener('mouseup', this.onSurfaceMouseUp)
-    surface.addEventListener('paste', this.onSurfacePaste)
-    surface.addEventListener('focus', this.onSurfaceFocus)
-    surface.addEventListener('blur', this.onSurfaceBlur)
-    surface.addEventListener('click', this.onSurfaceClick)
-    surface.addEventListener('change', this.onSurfaceChange)
+    })
+    on(surface, 'click', onCb)
+    on(surface, 'change', onCb)
+    on(surface, 'compositionstart', () => {
+      this.isComposing = true
+    })
+    on(surface, 'compositionend', () => {
+      this.isComposing = false
+      this.handleInput()
+    })
+    on(surface, 'dragover', (e) => {
+      if (this.options.onUploadImage && (e as DragEvent).dataTransfer?.types?.includes('Files')) {
+        e.preventDefault()
+      }
+    })
+    on(surface, 'drop', e => this.handleDrop(e as DragEvent))
 
     // Initialize extensions
     for (const ext of this.extensions) ext.onInit?.(this)
 
+    this.applyCodeHighlighting()
+    this.notifyTocChange()
     this.syncToolbarState()
     if (options.autofocus && !this.disabled) {
       this.focus()
@@ -266,12 +281,16 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     return isEmptyHtml(cleaned) ? '' : cleaned
   }
 
-  public setHtml(html: string): void {
-    this.applyContentSilently(html, 'html')
+  private afterProgrammaticSet(): void {
     this.history.push(this.surface.innerHTML, null, true)
     this.syncEmptyClass()
     this.syncHiddenInput()
     this.syncToolbarState()
+  }
+
+  public setHtml(html: string): void {
+    this.applyContentSilently(html, 'html')
+    this.afterProgrammaticSet()
   }
 
   public getMarkdown(): string {
@@ -283,10 +302,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
   public setMarkdown(markdown: string): void {
     this.applyContentSilently(markdown, 'markdown')
-    this.history.push(this.surface.innerHTML, null, true)
-    this.syncEmptyClass()
-    this.syncHiddenInput()
-    this.syncToolbarState()
+    this.afterProgrammaticSet()
   }
 
   public getJson(): WysiwygDocument {
@@ -305,10 +321,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
   public setValue(value: string, format: ContentFormat = this.format): void {
     this.applyContentSilently(value, format)
-    this.history.push(this.surface.innerHTML, null, true)
-    this.syncEmptyClass()
-    this.syncHiddenInput()
-    this.syncToolbarState()
+    this.afterProgrammaticSet()
   }
 
   public getText(): string {
@@ -329,6 +342,10 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     return computeStats(this.getText())
   }
 
+  public getToc(): TocItem[] {
+    return extractToc(this.surface)
+  }
+
   public getFormatState(): SelectionFormatState {
     const live = getSelectionRange(this.surface)
     const active = live ?? (isRangeInSurface(this.savedRange, this.surface) ? this.savedRange : null)
@@ -336,6 +353,8 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       defaultFontSize: this.defaultFontSize,
       canUndo: this.history.canUndo(),
       canRedo: this.history.canRedo(),
+      fullscreen: this.fullscreen,
+      sourceView: this.sourceView,
     })
   }
 
@@ -358,6 +377,8 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       case 'underline': return this.toggleUnderline()
       case 'strike': return this.toggleStrike()
       case 'code': return this.toggleCode()
+      case 'subscript': return this.toggleSubscript()
+      case 'superscript': return this.toggleSuperscript()
       case 'fontSize': return typeof value === 'number' ? this.setFontSize(value) : false
       case 'stepFontSize': return value === -1 || value === 1 ? this.stepFontSize(value) : false
       case 'block': return typeof value === 'string' ? this.setBlock(value as BlockType) : false
@@ -372,29 +393,36 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       case 'bulletList': return this.toggleList('ul')
       case 'orderedList': return this.toggleList('ol')
       case 'taskList': return this.toggleList('task')
+      case 'indentList': return this.indentList()
+      case 'outdentList': return this.outdentList()
       case 'align': return typeof value === 'string' ? this.setAlign(value as TextAlign) : false
       case 'link': return typeof value === 'string' ? this.setLink(value) : false
       case 'unlink': return this.removeLink()
       case 'color': return this.setColor(typeof value === 'string' ? value : null)
       case 'highlight': return this.setHighlight(typeof value === 'string' ? value : null)
+      case 'image': return (typeof value === 'string' || (typeof value === 'object' && value !== null)) ? this.insertImage(value as string | ImageInsertOptions) : false
+      case 'embed': return typeof value === 'string' ? this.insertEmbed(value) : false
+      case 'details': return this.insertDetails(typeof value === 'string' ? value : undefined)
       case 'callout': return this.insertCallout((value as CalloutType) || 'NOTE')
       case 'codeBlock': return this.insertCodeBlock(typeof value === 'string' ? value : undefined)
       case 'hr': return this.insertHr()
       case 'table': return this.insertTable()
       case 'clearFormat': return this.clearFormatting()
+      case 'fullscreen': return this.toggleFullscreen(typeof value === 'boolean' ? value : undefined)
+      case 'source': return this.toggleSourceView(typeof value === 'boolean' ? value : undefined)
       case 'undo': return this.undo()
       case 'redo': return this.redo()
       default: return false
     }
   }
 
-  private runMarkCommand(mark: InlineMark): boolean {
+  private runStyleCommand(fn: (range: Range) => boolean): boolean {
     if (this.readOnly || this.disabled) return false
     const range = this.ensureActiveRange()
     if (!range) return false
-    const changedContent = toggleMark(this.surface, range, mark)
+    const changed = fn(range)
     this.captureSelection()
-    if (changedContent) {
+    if (changed) {
       this.commitChange(true)
     }
     else {
@@ -405,39 +433,35 @@ export class WysiwygEditor implements WysiwygEditorInstance {
   }
 
   public toggleBold(): boolean {
-    return this.runMarkCommand('bold')
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'bold'))
   }
 
   public toggleItalic(): boolean {
-    return this.runMarkCommand('italic')
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'italic'))
   }
 
   public toggleUnderline(): boolean {
-    return this.runMarkCommand('underline')
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'underline'))
   }
 
   public toggleStrike(): boolean {
-    return this.runMarkCommand('strike')
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'strike'))
   }
 
   public toggleCode(): boolean {
-    return this.runMarkCommand('code')
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'code'))
+  }
+
+  public toggleSubscript(): boolean {
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'subscript'))
+  }
+
+  public toggleSuperscript(): boolean {
+    return this.runStyleCommand(r => toggleMark(this.surface, r, 'superscript'))
   }
 
   public setFontSize(size: number): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changedContent = applyFontSize(this.surface, range, size, this.defaultFontSize, this.inlineStyles)
-    this.captureSelection()
-    if (changedContent) {
-      this.commitChange(true)
-    }
-    else {
-      this.syncEmptyClass()
-      this.syncToolbarState()
-    }
-    return true
+    return this.runStyleCommand(r => applyFontSize(this.surface, r, size, this.defaultFontSize, this.inlineStyles))
   }
 
   public stepFontSize(delta: -1 | 1): boolean {
@@ -449,78 +473,66 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     return typeof nextSize === 'number' ? this.setFontSize(nextSize) : false
   }
 
-  public setBlock(block: BlockType, calloutType: CalloutType = 'NOTE'): boolean {
+  private runRangeCommand(fn: (range: Range) => boolean): boolean {
     if (this.readOnly || this.disabled) return false
     const range = this.ensureActiveRange()
     if (!range) return false
-    const changed = setBlockType(this.surface, range, block, calloutType)
+    const changed = fn(range)
     this.captureSelection()
     if (changed) this.commitChange(true)
     return changed
+  }
+
+  public setBlock(block: BlockType, calloutType: CalloutType = 'NOTE'): boolean {
+    return this.runRangeCommand(r => setBlockType(this.surface, r, block, calloutType))
   }
 
   public toggleList(type: ListType): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = toggleListDom(this.surface, range, type)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return this.runRangeCommand(r => toggleListDom(this.surface, r, type))
+  }
+
+  public indentList(): boolean {
+    return this.runRangeCommand(r => indentListItem(this.surface, r))
+  }
+
+  public outdentList(): boolean {
+    return this.runRangeCommand(r => outdentListItem(this.surface, r))
   }
 
   public setAlign(align: TextAlign): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = setAlignment(this.surface, range, align)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return this.runRangeCommand(r => setAlignment(this.surface, r, align))
   }
 
   public setLink(href: string, targetBlank: boolean = false): boolean {
-    if (this.readOnly || this.disabled) return false
     const clean = normalizeUrl(href)
-    if (!clean) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = applyLink(this.surface, range, clean, targetBlank)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return clean ? this.runRangeCommand(r => applyLink(this.surface, r, clean, targetBlank)) : false
   }
 
   public removeLink(): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = removeLinkDom(this.surface, range)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return this.runRangeCommand(r => removeLinkDom(this.surface, r))
   }
 
   public setColor(color: string | null): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = applyColor(this.surface, range, color)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    else this.syncToolbarState()
-    return true
+    return this.runStyleCommand(r => applyColor(this.surface, r, color))
   }
 
   public setHighlight(color: string | null): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = applyHighlight(this.surface, range, color)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    else this.syncToolbarState()
-    return true
+    return this.runStyleCommand(r => applyHighlight(this.surface, r, color))
+  }
+
+  public insertImage(options: string | ImageInsertOptions): boolean {
+    const raw: ImageInsertOptions = typeof options === 'string' ? { src: options } : options
+    const clean = /^data:image\//i.test(raw.src.trim()) ? raw.src.trim() : normalizeUrl(raw.src)
+    return clean ? this.runRangeCommand(r => insertImageNode(this.surface, r, { ...raw, src: clean })) : false
+  }
+
+  public insertEmbed(url: string): boolean {
+    const clean = normalizeUrl(url)
+    return clean ? this.runRangeCommand(r => insertEmbedNode(this.surface, r, clean)) : false
+  }
+
+  public insertDetails(summary?: string): boolean {
+    return this.runRangeCommand(r => insertDetailsBlock(this.surface, r, summary))
   }
 
   public insertCallout(type: CalloutType = 'NOTE'): boolean {
@@ -543,83 +555,120 @@ export class WysiwygEditor implements WysiwygEditorInstance {
   }
 
   public insertHr(): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = insertHorizontalRule(this.surface, range)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return this.runRangeCommand(r => insertHorizontalRule(this.surface, r))
   }
 
   public insertTable(rows: number = 3, cols: number = 3): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = insertTableDom(this.surface, range, rows, cols)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return this.runRangeCommand(r => insertTableDom(this.surface, r, rows, cols))
   }
 
   public tableAction(action: TableAction): boolean {
-    if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = performTableAction(this.surface, range, action)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    return this.runRangeCommand(r => performTableAction(this.surface, r, action))
   }
 
   public clearFormatting(): boolean {
+    return this.runRangeCommand(r => clearFormattingDom(this.surface, r))
+  }
+
+  public toggleFullscreen(force?: boolean): boolean {
+    const next = typeof force === 'boolean' ? force : !this.fullscreen
+    this.fullscreen = next
+    this.root.classList.toggle('is-fullscreen', next)
+    this.syncToolbarState()
+    return next
+  }
+
+  public isFullscreen(): boolean {
+    return this.fullscreen
+  }
+
+  public toggleSourceView(force?: boolean): boolean {
+    if (this.disabled) return this.sourceView
+    const next = typeof force === 'boolean' ? force : !this.sourceView
+    if (next === this.sourceView) return next
+
+    const doc = this.root.ownerDocument
+    if (next) {
+      if (!this.sourceEl) {
+        const ta = doc.createElement('textarea')
+        ta.className = 'wysiwyg-source'
+        ta.setAttribute('aria-label', this.format === 'markdown' ? 'Markdown source' : 'HTML source')
+        ta.spellcheck = false
+        ta.readOnly = this.readOnly
+        ta.addEventListener('input', () => {
+          if (this.readOnly || this.disabled) return
+          const fmt = this.format === 'json' ? 'html' : this.format
+          this.applyContentSilently(ta.value, fmt)
+          this.syncEmptyClass()
+          this.syncHiddenInput()
+          this.notifyTocChange()
+          this.emitChange()
+        })
+        this.sourceEl = ta
+        this.surface.after(ta)
+      }
+      const fmt = this.format === 'json' ? 'html' : this.format
+      this.sourceEl.value = this.getValue(fmt)
+      this.sourceEl.readOnly = this.readOnly
+      this.sourceEl.hidden = false
+      this.surface.hidden = true
+      this.sourceView = true
+      this.root.classList.add('is-source-view')
+      this.sourceEl.focus()
+    }
+    else {
+      if (this.sourceEl) {
+        if (!this.readOnly) {
+          const fmt = this.format === 'json' ? 'html' : this.format
+          this.applyContentSilently(this.sourceEl.value, fmt)
+          this.history.push(this.surface.innerHTML, null, true)
+        }
+        this.sourceEl.hidden = true
+      }
+      this.surface.hidden = false
+      this.sourceView = false
+      this.root.classList.remove('is-source-view')
+      this.applyCodeHighlighting()
+      this.syncEmptyClass()
+      this.syncHiddenInput()
+      this.notifyTocChange()
+      this.emitChange()
+      this.focus()
+    }
+    this.syncToolbarState()
+    return this.sourceView
+  }
+
+  public isSourceView(): boolean {
+    return this.sourceView
+  }
+
+  private applyHistory(dir: 'undo' | 'redo'): boolean {
     if (this.readOnly || this.disabled) return false
-    const range = this.ensureActiveRange()
-    if (!range) return false
-    const changed = clearFormattingDom(this.surface, range)
-    this.captureSelection()
-    if (changed) this.commitChange(true)
-    return changed
+    const entry = dir === 'undo' ? this.history.undo() : this.history.redo()
+    if (!entry) return false
+    this.suppressingChange = true
+    try {
+      this.surface.innerHTML = entry.html
+      restoreBookmark(this.surface, entry.bookmark)
+      this.captureSelection()
+    }
+    finally {
+      this.suppressingChange = false
+    }
+    this.syncEmptyClass()
+    this.syncHiddenInput()
+    this.syncToolbarState()
+    this.emitChange()
+    return true
   }
 
   public undo(): boolean {
-    if (this.readOnly || this.disabled) return false
-    const entry = this.history.undo()
-    if (!entry) return false
-    this.suppressingChange = true
-    try {
-      this.surface.innerHTML = entry.html
-      restoreBookmark(this.surface, entry.bookmark)
-      this.captureSelection()
-    }
-    finally {
-      this.suppressingChange = false
-    }
-    this.syncEmptyClass()
-    this.syncHiddenInput()
-    this.syncToolbarState()
-    this.emitChange()
-    return true
+    return this.applyHistory('undo')
   }
 
   public redo(): boolean {
-    if (this.readOnly || this.disabled) return false
-    const entry = this.history.redo()
-    if (!entry) return false
-    this.suppressingChange = true
-    try {
-      this.surface.innerHTML = entry.html
-      restoreBookmark(this.surface, entry.bookmark)
-      this.captureSelection()
-    }
-    finally {
-      this.suppressingChange = false
-    }
-    this.syncEmptyClass()
-    this.syncHiddenInput()
-    this.syncToolbarState()
-    this.emitChange()
-    return true
+    return this.applyHistory('redo')
   }
 
   // -------------------------------------------------------------------------
@@ -666,27 +715,18 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     if (this.destroyed) return
     this.destroyed = true
 
-    const doc = this.root.ownerDocument
-    doc.removeEventListener('selectionchange', this.onDocSelectionChange)
-    this.surface.removeEventListener('input', this.onSurfaceInput)
-    this.surface.removeEventListener('beforeinput', this.onSurfaceBeforeInput as EventListener)
-    this.surface.removeEventListener('keydown', this.onSurfaceKeyDown)
-    this.surface.removeEventListener('keyup', this.onSurfaceKeyUp)
-    this.surface.removeEventListener('mouseup', this.onSurfaceMouseUp)
-    this.surface.removeEventListener('paste', this.onSurfacePaste)
-    this.surface.removeEventListener('focus', this.onSurfaceFocus)
-    this.surface.removeEventListener('blur', this.onSurfaceBlur)
-    this.surface.removeEventListener('click', this.onSurfaceClick)
-    this.surface.removeEventListener('change', this.onSurfaceChange)
+    for (const fn of this.cleanups) fn()
+    this.cleanups = []
 
     for (const ext of this.extensions) ext.onDestroy?.(this)
     this.toolbar?.destroy()
     this.slashMenu?.destroy()
     this.triggerMenu?.destroy()
     this.plusMenu?.destroy()
+    this.sourceEl?.remove()
     this.hiddenInput?.remove()
     this.surface.remove()
-    this.root.classList.remove('wysiwyg-root', `wysiwyg-mode-${this.mode}`, 'is-focused', 'is-disabled', 'is-readonly')
+    this.root.classList.remove('wysiwyg-root', `wysiwyg-mode-${this.mode}`, 'is-focused', 'is-disabled', 'is-readonly', 'is-fullscreen', 'is-source-view')
     this.root.removeAttribute('data-wysiwyg-editor')
     this.root.removeAttribute('data-wysiwyg-mode')
   }
@@ -801,10 +841,38 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     const range = getSelectionRange(this.surface)
     const bookmark = createBookmark(this.surface, range)
     this.history.push(this.surface.innerHTML, bookmark, forceHistory)
+    this.applyCodeHighlighting()
     this.syncEmptyClass()
     this.syncHiddenInput()
     this.syncToolbarState()
+    this.notifyTocChange()
     this.emitChange()
+  }
+
+  private notifyTocChange(): void {
+    if (!this.options.onTocChange) return
+    const items = this.getToc()
+    const key = items.map(i => `${i.level}:${i.id}:${i.text}`).join('|')
+    if (key !== this.lastTocKey) {
+      this.lastTocKey = key
+      this.options.onTocChange(items)
+    }
+  }
+
+  private applyCodeHighlighting(): void {
+    const fn = this.options.highlightCode
+    if (!fn) return
+    const range = getSelectionRange(this.surface)
+    for (const pre of Array.from(this.surface.querySelectorAll('pre'))) {
+      if (range && pre.contains(range.startContainer)) continue
+      const code = pre.querySelector('code')
+      if (!code) continue
+      const lang = pre.getAttribute('data-language') || /language-([\w-]+)/.exec(code.className)?.[1] || ''
+      const raw = (code.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, '')
+      if (!raw) continue
+      const highlighted = sanitizeHtml(fn(raw, lang))
+      if (highlighted && code.innerHTML !== highlighted) code.innerHTML = highlighted
+    }
   }
 
   private emitChange(): void {
@@ -851,7 +919,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
   }
 
   private handleInput(event?: Event): void {
-    if (this.suppressingChange) return
+    if (this.suppressingChange || this.isComposing || (event as InputEvent | undefined)?.isComposing) return
     this.cleanTypedZeroWidthAnchors()
     if (this.markdownShortcutsEnabled) {
       handleMarkdownShortcut(this, 'input')
@@ -878,6 +946,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
   private handleKeyDown(event: KeyboardEvent): void {
     if (this.readOnly || this.disabled) return
+    if (this.isComposing || event.isComposing) return
 
     if (this.slashMenu?.handleKeyDown(event)) return
     if (this.triggerMenu?.handleKeyDown(event)) return
@@ -886,54 +955,66 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       if (ext.onKeyDown?.(event, this) === true) return
     }
 
+    if (event.key === 'Escape' && this.fullscreen) {
+      event.preventDefault()
+      this.toggleFullscreen(false)
+      return
+    }
+
     const mod = event.metaKey || event.ctrlKey
     const key = event.key.toLowerCase()
 
-    if (mod && key === 'z') {
-      event.preventDefault()
-      if (event.shiftKey) this.redo()
-      else this.undo()
-      return
-    }
-    if (mod && key === 'y') {
-      event.preventDefault()
-      this.redo()
-      return
-    }
-    if (mod && key === 'b') {
-      event.preventDefault()
-      this.toggleBold()
-      return
-    }
-    if (mod && key === 'i') {
-      event.preventDefault()
-      this.toggleItalic()
-      return
-    }
-    if (mod && key === 'u') {
-      event.preventDefault()
-      this.toggleUnderline()
-      return
-    }
-    if (mod && event.shiftKey && key === 'x') {
-      event.preventDefault()
-      this.toggleStrike()
-      return
-    }
-    if (mod && key === 'e') {
-      event.preventDefault()
-      this.toggleCode()
-      return
-    }
-    if (mod && key === 'k') {
-      event.preventDefault()
-      this.toolbar?.toggleLinkPopover()
-      return
+    if (mod) {
+      if (event.shiftKey && key === 'v') {
+        this.pasteAsPlainText = true
+        return
+      }
+      const action = key === 'z'
+        ? () => (event.shiftKey ? this.redo() : this.undo())
+        : key === 'y'
+          ? () => this.redo()
+          : key === 'b'
+            ? () => this.toggleBold()
+            : key === 'i'
+              ? () => this.toggleItalic()
+              : key === 'u'
+                ? () => this.toggleUnderline()
+                : key === 'e'
+                  ? () => this.toggleCode()
+                  : key === 'k'
+                    ? () => this.toolbar?.toggleLinkPopover()
+                    : event.shiftKey && key === 'x'
+                      ? () => this.toggleStrike()
+                      : event.shiftKey && key === 'f'
+                        ? () => this.toggleFullscreen()
+                        : event.altKey && /^[0-4]$/.test(key)
+                          ? () => this.setBlock((key === '0' ? 'p' : `h${key}`) as BlockType)
+                          : event.shiftKey && (key === '7' || key === '8' || key === '9')
+                            ? () => this.toggleList(key === '7' ? 'ol' : key === '8' ? 'ul' : 'task')
+                            : null
+      if (action) {
+        event.preventDefault()
+        action()
+        return
+      }
     }
 
-    if (event.key === ' ' && this.markdownShortcutsEnabled) {
-      if (handleMarkdownShortcut(this, 'space')) {
+    if (event.key === ' ') {
+      if (this.markdownShortcutsEnabled && handleMarkdownShortcut(this, 'space')) {
         event.preventDefault()
+        this.commitChange(true)
+        return
+      }
+      if (this.smartTypographyEnabled && applySmartTypography(this.surface)) {
+        this.commitChange(true)
+      }
+    }
+
+    if (event.key === 'Backspace') {
+      const range = getSelectionRange(this.surface)
+      if (range && unwrapBlockOnBackspace(this.surface, range)) {
+        event.preventDefault()
+        this.captureSelection()
         this.commitChange(true)
         return
       }
@@ -974,6 +1055,27 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     const pre = findAncestorTag(range.startContainer, this.surface, 'PRE')
     if (pre) {
       event.preventDefault()
+      const probe = doc.createRange()
+      probe.selectNodeContents(pre)
+      probe.setEnd(range.startContainer, range.startOffset)
+      const before = probe.toString()
+      const afterProbe = doc.createRange()
+      afterProbe.selectNodeContents(pre)
+      afterProbe.setStart(range.endContainer, range.endOffset)
+      const after = afterProbe.toString()
+      if (range.collapsed && before.endsWith('\n\n') && after.trim() === '') {
+        const code = pre.querySelector('code') || pre
+        code.textContent = before.slice(0, -2)
+        const p = doc.createElement('p')
+        p.appendChild(doc.createElement('br'))
+        pre.after(p)
+        const next = doc.createRange()
+        next.setStart(p, 0)
+        next.collapse(true)
+        setSelectionRange(this.surface, next)
+        this.commitChange(true)
+        return true
+      }
       range.deleteContents()
       const nl = doc.createTextNode('\n')
       range.insertNode(nl)
@@ -987,6 +1089,41 @@ export class WysiwygEditor implements WysiwygEditorInstance {
 
     const block = findBlockElement(range.startContainer, this.surface)
     const blockEmpty = block && (block.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, '').trim() === ''
+
+    // Split a non-empty task list item into a new unchecked checklist item
+    if (block && !blockEmpty) {
+      const taskLi = block.tagName === 'LI' ? block : findAncestorTag(block, this.surface, 'LI')
+      if (taskLi && (taskLi.hasAttribute('data-checked') || taskLi.parentElement?.getAttribute('data-task-list') === 'true')) {
+        event.preventDefault()
+        range.deleteContents()
+        const tailRange = doc.createRange()
+        tailRange.selectNodeContents(taskLi)
+        tailRange.setStart(range.startContainer, range.startOffset)
+        const tail = tailRange.extractContents()
+        tail.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.remove())
+
+        const nextLi = doc.createElement('li')
+        nextLi.setAttribute('data-checked', 'false')
+        const cb = doc.createElement('input')
+        cb.type = 'checkbox'
+        const span = doc.createElement('span')
+        if ((tail.textContent || '').replaceAll(ZERO_WIDTH_ANCHOR, '').length > 0) {
+          span.appendChild(tail)
+        }
+        else {
+          span.appendChild(doc.createElement('br'))
+        }
+        nextLi.append(cb, span)
+        taskLi.after(nextLi)
+
+        const next = doc.createRange()
+        next.setStart(span, 0)
+        next.collapse(true)
+        setSelectionRange(this.surface, next)
+        this.commitChange(true)
+        return true
+      }
+    }
 
     // Exit empty blockquote, callout, or list item back to a normal paragraph
     if (blockEmpty && block) {
@@ -1056,6 +1193,42 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       }
       return true
     }
+
+    const li = findAncestorTag(range.startContainer, this.surface, 'LI')
+    if (li) {
+      event.preventDefault()
+      return event.shiftKey ? this.outdentList() : this.indentList()
+    }
+
+    const pre = findAncestorTag(range.startContainer, this.surface, 'PRE')
+    if (pre) {
+      event.preventDefault()
+      const doc = this.surface.ownerDocument
+      if (!event.shiftKey) {
+        range.deleteContents()
+        const spaces = doc.createTextNode('  ')
+        range.insertNode(spaces)
+        const next = doc.createRange()
+        next.setStart(spaces, 2)
+        next.collapse(true)
+        setSelectionRange(this.surface, next)
+        this.commitChange(true)
+      }
+      else if (range.startContainer.nodeType === 3) {
+        const tn = range.startContainer as Text
+        const lineStart = tn.data.lastIndexOf('\n', Math.max(0, range.startOffset - 1)) + 1
+        const remove = tn.data.slice(lineStart, lineStart + 2) === '  ' ? 2 : (tn.data[lineStart] === ' ' || tn.data[lineStart] === '\t' ? 1 : 0)
+        if (remove > 0) {
+          tn.data = tn.data.slice(0, lineStart) + tn.data.slice(lineStart + remove)
+          const next = doc.createRange()
+          next.setStart(tn, Math.max(lineStart, range.startOffset - remove))
+          next.collapse(true)
+          setSelectionRange(this.surface, next)
+          this.commitChange(true)
+        }
+      }
+      return true
+    }
     return false
   }
 
@@ -1069,8 +1242,16 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     const dt = event.clipboardData
     if (!dt) return
 
+    const imageFiles = dt.files ? Array.from(dt.files).filter(f => f.type.startsWith('image/')) : []
+    if (imageFiles.length > 0 && this.options.onUploadImage) {
+      event.preventDefault()
+      void this.uploadImageFiles(imageFiles)
+      return
+    }
+
     const plain = dt.getData('text/plain') || ''
-    const html = dt.getData('text/html') || ''
+    const html = this.pasteAsPlainText ? '' : (dt.getData('text/html') || '')
+    this.pasteAsPlainText = false
 
     event.preventDefault()
     const range = this.ensureActiveRange()
@@ -1122,6 +1303,30 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       const text = allowed < Number.POSITIVE_INFINITY ? plain.slice(0, allowed) : plain
       this.insertPlainText(range, text)
       this.commitChange(true)
+    }
+  }
+
+  private handleDrop(event: DragEvent): void {
+    if (this.readOnly || this.disabled || !this.options.onUploadImage) return
+    const files = event.dataTransfer?.files
+    if (!files || files.length === 0) return
+    const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'))
+    if (imageFiles.length === 0) return
+    event.preventDefault()
+    void this.uploadImageFiles(imageFiles)
+  }
+
+  private async uploadImageFiles(files: File[]): Promise<void> {
+    const upload = this.options.onUploadImage
+    if (!upload) return
+    for (const file of files) {
+      try {
+        const res = await upload(file)
+        if (!this.destroyed && res) this.insertImage(res)
+      }
+      catch {
+        // Upload handler rejected; leave editor unchanged
+      }
     }
   }
 
