@@ -1,15 +1,42 @@
 export { createWysiwyg, WysiwygEditor } from './editor'
 export {
+  createAiAssistantExtension,
+  createCommentsExtension,
   createDragHandleExtension,
   createEmojiTrigger,
   createFindReplaceExtension,
   createImageResizeExtension,
+  createMathExtension,
+  createStatusBarExtension,
   createTableToolbarExtension,
+  createTemplatesExtension,
+  createTocWidgetExtension,
+  createTrackChangesExtension,
+  createVariablesExtension,
+  createVariableTrigger,
   exportAsHtml,
   exportAsMarkdown,
   exportAsWordDoc,
+  renderVariables,
 } from './extensions/index'
-export type { EmojiTriggerOptions, ExportOptions } from './extensions/index'
+export type {
+  AiAssistantOptions,
+  AiPromptContext,
+  CommentReply,
+  CommentsExtension,
+  CommentsExtensionOptions,
+  CommentThread,
+  ContentTemplate,
+  EmojiTriggerOptions,
+  ExportOptions,
+  MathExtensionOptions,
+  StatusBarOptions,
+  TemplateVariable,
+  TocWidgetOptions,
+  TrackChangesExtension,
+  TrackChangesExtensionOptions,
+  TrackedChange,
+} from './extensions/index'
 export { htmlToJson, jsonToHtml } from './json'
 export { cleanPastedHtml, isBareUrl, normalizeUrl, sanitizeHtml } from './sanitize'
 export { createDefaultSlashCommands } from './ui/slash'
