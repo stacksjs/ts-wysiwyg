@@ -6,15 +6,18 @@ export * from './types'
 export { util } from './util'
 
 export {
+  DEFAULT_FONT_FAMILY,
   DEFAULT_FONT_SIZE,
+  FONT_FAMILIES,
   FONT_SIZES,
   fromMarkdown,
   isEmptyHtml,
+  stripFontFamilyMarkers,
   stripFontSizeMarkers,
   toMarkdown,
   ZERO_WIDTH_ANCHOR,
 } from './markdown'
-export type { FromMarkdownOptions, ToMarkdownOptions } from './markdown'
+export type { FontFamilyOption, FromMarkdownOptions, ToMarkdownOptions } from './markdown'
 
 export {
   cleanPastedHtml,

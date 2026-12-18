@@ -1,3 +1,7 @@
+import type { FontFamilyOption } from '../markdown'
+
+export type { FontFamilyOption }
+
 export type WysiwygMode = 'toolbar' | 'medium' | 'notion'
 
 export type ContentFormat = 'markdown' | 'html' | 'json'
@@ -80,6 +84,7 @@ export interface SelectionFormatState {
   highlight: string | null
   fontSize: number | null
   fontSizeStepBase: number
+  fontFamily: string | null
   inTable: boolean
   canUndo: boolean
   canRedo: boolean
@@ -96,6 +101,7 @@ export type ToolbarItemName =
   | 'h2'
   | 'h3'
   | 'h4'
+  | 'fontFamily'
   | 'fontSize'
   | 'bold'
   | 'italic'
@@ -180,6 +186,11 @@ export interface WysiwygLabels {
   toolbar?: string
   /** Built-in toolbar button labels keyed by action name (e.g. `{ bold: 'Negrita' }`). */
   buttons?: Partial<Record<ToolbarItemName, string>>
+  /** Font-family dropdown label and per-font option overrides. */
+  fontFamily?: {
+    label?: string
+    options?: Record<string, string>
+  }
   /** Font-size stepper and dropdown labels. */
   fontSize?: {
     label?: string
@@ -260,7 +271,13 @@ export interface WysiwygOptions {
   defaultFontSize?: number
   /** Round-trip `{size:N}...{/size}` in Markdown. Default `true`. */
   markdownFontSizes?: boolean
-  /** Emit inline `style="font-size: ..."` on sized spans. Set `false` for strict `style-src 'self'` CSP when styling `[data-font-size]` via CSS. Default `true`. */
+  /** Available font families for the toolbar picker and Markdown serialization. */
+  fontFamilies?: readonly FontFamilyOption[]
+  /** Default body font family slug. Default `'sans'`. */
+  defaultFontFamily?: string
+  /** Round-trip `{font:<id>}...{/font}` in Markdown. Default `true`. */
+  markdownFontFamilies?: boolean
+  /** Emit inline `style="..."` on font spans. Set `false` for strict `style-src 'self'` CSP when styling `[data-font-size]` and `[data-font-family]` via CSS. Default `true`. */
   inlineStyles?: boolean
   /** Enable live Markdown typing shortcuts. Default `true` in `'notion'`, `true` overall unless set `false`. */
   markdownShortcuts?: boolean
@@ -325,6 +342,7 @@ export interface WysiwygEditorInstance {
   toggleSuperscript: () => boolean
   setFontSize: (size: number) => boolean
   stepFontSize: (delta: -1 | 1) => boolean
+  setFontFamily: (family: string | null) => boolean
   setBlock: (block: BlockType, calloutType?: CalloutType) => boolean
   toggleList: (type: ListType) => boolean
   indentList: () => boolean

@@ -42,15 +42,18 @@ export { cleanPastedHtml, isBareUrl, normalizeUrl, sanitizeHtml } from './saniti
 export { createDefaultSlashCommands } from './ui/slash'
 export { DEFAULT_FLOATING_TOOLBAR, DEFAULT_STATIC_TOOLBAR } from './ui/toolbar'
 export {
+  DEFAULT_FONT_FAMILY,
   DEFAULT_FONT_SIZE,
+  FONT_FAMILIES,
   FONT_SIZES,
   fromMarkdown,
   isEmptyHtml,
+  stripFontFamilyMarkers,
   stripFontSizeMarkers,
   toMarkdown,
   ZERO_WIDTH_ANCHOR,
 } from '../markdown'
-export type { FromMarkdownOptions, ToMarkdownOptions } from '../markdown'
+export type { FontFamilyOption, FromMarkdownOptions, ToMarkdownOptions } from '../markdown'
 export type {
   BlockType,
   CalloutType,

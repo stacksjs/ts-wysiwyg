@@ -70,6 +70,8 @@ function collectInline(node: Node, marks: WysiwygJsonMark[]): WysiwygJsonNode[] 
   else if (tag === 'SPAN') {
     const size = el.getAttribute('data-font-size')
     if (size) nextMarks.push({ type: 'fontSize', attrs: { size: Number(size) } })
+    const family = el.getAttribute('data-font-family')
+    if (family) nextMarks.push({ type: 'fontFamily', attrs: { family } })
     const color = el.getAttribute('data-color') || el.style.color
     if (color) nextMarks.push({ type: 'color', attrs: { color } })
   }
@@ -238,6 +240,10 @@ function renderJsonNode(node: WysiwygJsonNode): string {
         else if (mark.type === 'fontSize' && mark.attrs?.size) {
           const s = Number(mark.attrs.size)
           html = `<span data-font-size="${s}" style="font-size: ${s}px">${html}</span>`
+        }
+        else if (mark.type === 'fontFamily' && mark.attrs?.family) {
+          const f = String(mark.attrs.family).trim().toLowerCase()
+          if (/^[a-z0-9-]+$/.test(f)) html = `<span data-font-family="${escapeHtml(f)}">${html}</span>`
         }
         else if (mark.type === 'color' && mark.attrs?.color) {
           const c = escapeHtml(String(mark.attrs.color))

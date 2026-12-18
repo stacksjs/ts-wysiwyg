@@ -2,6 +2,7 @@ import type {
   BlockType,
   CalloutType,
   CustomToolbarButton,
+  FontFamilyOption,
   SelectionFormatState,
   TextAlign,
   ToolbarItemName,
@@ -84,6 +85,9 @@ export interface ToolbarConfig {
   ariaLabel: string
   fontSizes: readonly number[]
   defaultFontSize: number
+  fontFamilies: readonly FontFamilyOption[]
+  defaultFontFamily: string
+  inlineStyles: boolean
   anchorPreview: boolean
   labels?: WysiwygLabels
   onSaveSelection: () => void
@@ -103,6 +107,7 @@ export class WysiwygToolbar {
   private fontSizeSelect: HTMLSelectElement | null = null
   private fontSizeDecBtn: HTMLButtonElement | null = null
   private fontSizeIncBtn: HTMLButtonElement | null = null
+  private fontFamilySelect: HTMLSelectElement | null = null
   private popoverEl: HTMLDivElement
   private activePopover: 'link' | 'image' | 'embed' | 'color' | 'highlight' | 'callout' | 'table' | null = null
   private previewEl: HTMLDivElement | null = null
@@ -199,6 +204,42 @@ export class WysiwygToolbar {
         })
         if (isHeading) this.headingSelect = select
         else this.alignSelect = select
+        this.element.appendChild(select)
+        continue
+      }
+
+      if (item === 'fontFamily') {
+        const ffLabels = this.config.labels?.fontFamily
+        const familyLabel = ffLabels?.label || 'Font family'
+        const select = doc.createElement('select')
+        select.className = 'wysiwyg-fontfamily-select'
+        select.setAttribute('data-fontfamily-select', '')
+        select.setAttribute('aria-label', familyLabel)
+        select.title = familyLabel
+
+        const mixed = doc.createElement('option')
+        mixed.value = ''
+        mixed.textContent = '—'
+        mixed.hidden = true
+        mixed.disabled = true
+        select.appendChild(mixed)
+
+        for (const font of this.config.fontFamilies) {
+          const opt = doc.createElement('option')
+          opt.value = font.id
+          opt.textContent = ffLabels?.options?.[font.id] ?? font.label
+          opt.setAttribute('data-font-family', font.id)
+          if (this.config.inlineStyles && font.stack) opt.style.fontFamily = font.stack
+          if (font.id === this.config.defaultFontFamily) opt.selected = true
+          select.appendChild(opt)
+        }
+
+        select.addEventListener('mousedown', () => this.config.onSaveSelection())
+        select.addEventListener('change', () => {
+          if (select.value) this.editor.setFontFamily(select.value)
+        })
+
+        this.fontFamilySelect = select
         this.element.appendChild(select)
         continue
       }
@@ -302,7 +343,7 @@ export class WysiwygToolbar {
 
   private setupRovingTabindex(): void {
     const controls = (): HTMLElement[] =>
-      Array.from(this.element.querySelectorAll<HTMLElement>('.wysiwyg-toolbar-btn, .wysiwyg-toolbar-select, .wysiwyg-fontsize-select'))
+      Array.from(this.element.querySelectorAll<HTMLElement>('.wysiwyg-toolbar-btn, .wysiwyg-toolbar-select, .wysiwyg-fontsize-select, .wysiwyg-fontfamily-select'))
         .filter(el => !el.closest('.wysiwyg-popover'))
 
     const list = controls()
@@ -434,6 +475,13 @@ export class WysiwygToolbar {
     if (this.alignSelect) {
       this.alignSelect.value = state.align
       this.alignSelect.disabled = locked
+    }
+
+    if (this.fontFamilySelect) {
+      this.fontFamilySelect.value = state.fontFamily ?? ''
+      if (state.fontFamily) this.fontFamilySelect.setAttribute('data-font-family', state.fontFamily)
+      else this.fontFamilySelect.removeAttribute('data-font-family')
+      this.fontFamilySelect.disabled = locked
     }
 
     if (this.fontSizeSelect) {

@@ -118,6 +118,8 @@ function sanitizeNode(node: Node, doc: Document, pasteMode: boolean): Node[] {
     if (wantBold) nodes = [wrapChildren(doc, nodes, 'strong')]
 
     const dataFontSize = src.getAttribute('data-font-size')
+    const rawFontFamily = (src.getAttribute('data-font-family') || '').trim().toLowerCase()
+    const dataFontFamily = /^[a-z0-9-]+$/.test(rawFontFamily) ? rawFontFamily : ''
     const dataColor = src.getAttribute('data-color')
     const dataTrigger = src.getAttribute('data-trigger')
     const dataId = src.getAttribute('data-id')
@@ -125,15 +127,27 @@ function sanitizeNode(node: Node, doc: Document, pasteMode: boolean): Node[] {
       ? (src.className || '').split(/\s+/).filter(c => /^(?:hljs|hl-|token|shiki)/.test(c)).join(' ')
       : ''
 
-    if (dataFontSize || dataColor || dataTrigger || hlClass) {
-      const span = doc.createElement('span')
-      if (dataFontSize) {
-        const size = Number.parseInt(dataFontSize, 10)
-        if (Number.isFinite(size) && size >= 8 && size <= 96) {
-          span.setAttribute('data-font-size', String(size))
-          span.style.fontSize = `${size}px`
-        }
+    if (dataFontSize) {
+      const size = Number.parseInt(dataFontSize, 10)
+      if (Number.isFinite(size) && size >= 8 && size <= 96) {
+        const span = doc.createElement('span')
+        span.setAttribute('data-font-size', String(size))
+        if (src.style.fontSize) span.style.fontSize = `${size}px`
+        for (const n of nodes) span.appendChild(n)
+        nodes = [span]
       }
+    }
+
+    if (dataFontFamily) {
+      const span = doc.createElement('span')
+      span.setAttribute('data-font-family', dataFontFamily)
+      if (src.style.fontFamily) span.style.fontFamily = src.style.fontFamily
+      for (const n of nodes) span.appendChild(n)
+      nodes = [span]
+    }
+
+    if (dataColor || dataTrigger || hlClass) {
+      const span = doc.createElement('span')
       if (dataColor) {
         span.setAttribute('data-color', dataColor)
         span.style.color = dataColor

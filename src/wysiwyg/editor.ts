@@ -2,6 +2,7 @@ import type {
   BlockType,
   CalloutType,
   ContentFormat,
+  FontFamilyOption,
   ImageInsertOptions,
   InlineMark,
   ListType,
@@ -21,6 +22,7 @@ import type {
 import { HistoryStack } from './dom/history'
 import {
   applyColor,
+  applyFontFamily,
   applyFontSize,
   applyHighlight,
   applyLink,
@@ -52,7 +54,7 @@ import {
   unwrapBlockOnBackspace,
 } from './dom/transaction'
 import { htmlToJson, jsonToHtml } from './json'
-import { DEFAULT_FONT_SIZE, FONT_SIZES, fromMarkdown, isEmptyHtml, toMarkdown, ZERO_WIDTH_ANCHOR } from '../markdown'
+import { DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, FONT_FAMILIES, FONT_SIZES, fromMarkdown, isEmptyHtml, toMarkdown, ZERO_WIDTH_ANCHOR } from '../markdown'
 import { cleanPastedHtml, isBareUrl, normalizeUrl, sanitizeHtml } from './sanitize'
 import { applySmartTypography, handleMarkdownShortcut } from './shortcuts'
 import { MediumPlusMenu } from './ui/plus'
@@ -82,6 +84,10 @@ export class WysiwygEditor implements WysiwygEditorInstance {
   private fontSizes: readonly number[]
   private defaultFontSize: number
   private markdownFontSizes: boolean
+  private fontFamilies: readonly FontFamilyOption[]
+  private defaultFontFamily: string
+  private markdownFontFamilies: boolean
+  private fontFamilyStacks: Record<string, string>
   private inlineStyles: boolean
   private markdownShortcutsEnabled: boolean
   private smartTypographyEnabled: boolean
@@ -114,6 +120,10 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     this.fontSizes = options.fontSizes ?? FONT_SIZES
     this.defaultFontSize = options.defaultFontSize ?? DEFAULT_FONT_SIZE
     this.markdownFontSizes = options.markdownFontSizes !== false
+    this.fontFamilies = options.fontFamilies ?? FONT_FAMILIES
+    this.defaultFontFamily = options.defaultFontFamily ?? DEFAULT_FONT_FAMILY
+    this.markdownFontFamilies = options.markdownFontFamilies !== false
+    this.fontFamilyStacks = Object.fromEntries(this.fontFamilies.map(f => [f.id, f.stack]))
     this.inlineStyles = options.inlineStyles !== false
     this.markdownShortcutsEnabled = options.markdownShortcuts !== false
     this.smartTypographyEnabled = options.smartTypography ?? (this.mode !== 'toolbar')
@@ -177,6 +187,9 @@ export class WysiwygEditor implements WysiwygEditorInstance {
         ariaLabel: options.toolbarAriaLabel || options.labels?.toolbar || 'Formatting toolbar',
         fontSizes: this.fontSizes,
         defaultFontSize: this.defaultFontSize,
+        fontFamilies: this.fontFamilies,
+        defaultFontFamily: this.defaultFontFamily,
+        inlineStyles: this.inlineStyles,
         anchorPreview: options.anchorPreview ?? (this.mode === 'medium'),
         labels: options.labels,
         onSaveSelection: () => this.captureSelection(),
@@ -297,6 +310,8 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     return toMarkdown(this.surface, {
       fontSizes: this.markdownFontSizes,
       defaultFontSize: this.defaultFontSize,
+      fontFamilies: this.markdownFontFamilies,
+      defaultFontFamily: this.defaultFontFamily,
     })
   }
 
@@ -351,6 +366,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     const active = live ?? (isRangeInSurface(this.savedRange, this.surface) ? this.savedRange : null)
     return readSelectionFormatState(this.surface, active, {
       defaultFontSize: this.defaultFontSize,
+      defaultFontFamily: this.defaultFontFamily,
       canUndo: this.history.canUndo(),
       canRedo: this.history.canRedo(),
       fullscreen: this.fullscreen,
@@ -381,6 +397,7 @@ export class WysiwygEditor implements WysiwygEditorInstance {
       case 'superscript': return this.toggleSuperscript()
       case 'fontSize': return typeof value === 'number' ? this.setFontSize(value) : false
       case 'stepFontSize': return value === -1 || value === 1 ? this.stepFontSize(value) : false
+      case 'fontFamily': return (typeof value === 'string' || value === null) ? this.setFontFamily(value) : false
       case 'block': return typeof value === 'string' ? this.setBlock(value as BlockType) : false
       case 'h1':
       case 'h2':
@@ -471,6 +488,18 @@ export class WysiwygEditor implements WysiwygEditorInstance {
     const nextIdx = Math.max(0, Math.min(this.fontSizes.length - 1, fallbackIdx + delta))
     const nextSize = this.fontSizes[nextIdx]
     return typeof nextSize === 'number' ? this.setFontSize(nextSize) : false
+  }
+
+  public setFontFamily(family: string | null): boolean {
+    const target = (family ?? '').trim().toLowerCase() || this.defaultFontFamily
+    return this.runStyleCommand(r => applyFontFamily(
+      this.surface,
+      r,
+      target,
+      this.defaultFontFamily,
+      this.fontFamilyStacks[target],
+      this.inlineStyles,
+    ))
   }
 
   private runRangeCommand(fn: (range: Range) => boolean): boolean {
@@ -744,6 +773,9 @@ export class WysiwygEditor implements WysiwygEditorInstance {
           html = fromMarkdown(value, {
             fontSizes: this.markdownFontSizes,
             defaultFontSize: this.defaultFontSize,
+            fontFamilies: this.markdownFontFamilies,
+            defaultFontFamily: this.defaultFontFamily,
+            fontFamilyStacks: this.fontFamilyStacks,
             inlineStyles: this.inlineStyles,
           })
         }

@@ -6,7 +6,7 @@
 
 import type { BlockType, CalloutType, ImageInsertOptions, InlineMark, ListType, SelectionFormatState, TableAction, TextAlign, TocItem } from '../types'
 import type { SelectionBookmark } from './history'
-import { DEFAULT_FONT_SIZE, ZERO_WIDTH_ANCHOR } from '../../markdown'
+import { CLASS_TO_SIZE, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, matchCssFontFamily, readFontFamilyFromClassList, SAFE_FONT_ID_RE, ZERO_WIDTH_ANCHOR } from '../../markdown'
 import { normalizeUrl } from '../sanitize'
 
 const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'LI', 'TD', 'TH', 'SUMMARY'])
@@ -19,17 +19,6 @@ const MARK_TAG: Record<InlineMark, string> = {
   code: 'CODE',
   subscript: 'SUB',
   superscript: 'SUP',
-}
-
-const CLASS_TO_SIZE: Record<string, number> = {
-  'text-xs': 12,
-  'text-sm': 14,
-  'text-base': 16,
-  'text-lg': 18,
-  'text-xl': 20,
-  'text-2xl': 24,
-  'text-3xl': 30,
-  'text-4xl': 36,
 }
 
 export interface TextSlice {
@@ -343,6 +332,7 @@ function sameInlineElement(a: HTMLElement, b: HTMLElement): boolean {
   if (a.getAttribute('style') !== b.getAttribute('style')) return false
   if (a.getAttribute('href') !== b.getAttribute('href')) return false
   if (a.getAttribute('data-font-size') !== b.getAttribute('data-font-size')) return false
+  if (a.getAttribute('data-font-family') !== b.getAttribute('data-font-family')) return false
   if (a.getAttribute('data-color') !== b.getAttribute('data-color')) return false
   if (a.getAttribute('data-highlight') !== b.getAttribute('data-highlight')) return false
   return true
@@ -401,6 +391,42 @@ function splitRangeTextBoundaries(range: Range): Text[] {
     .filter(n => n.data.length > 0)
 }
 
+function ensureCollapsedAnchor(surface: HTMLElement, range: Range): Text {
+  const doc = surface.ownerDocument
+  if (range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR) {
+    return range.startContainer as Text
+  }
+  if (range.startContainer === surface && surface.childNodes.length === 0) {
+    const p = ensureSurfaceBlock(surface)
+    range.setStart(p, 0)
+    range.collapse(true)
+  }
+  const block = findBlockElement(range.startContainer, surface)
+  if (block && block.childNodes.length === 1 && block.firstChild?.nodeName === 'BR') {
+    block.firstChild.remove()
+    range.setStart(block, 0)
+    range.collapse(true)
+  }
+  const zws = doc.createTextNode(ZERO_WIDTH_ANCHOR)
+  if (range.startContainer.nodeType === 3) {
+    const txt = range.startContainer as Text
+    if (range.startOffset === 0) txt.before(zws)
+    else if (range.startOffset >= txt.data.length) txt.after(zws)
+    else txt.splitText(range.startOffset).before(zws)
+  }
+  else {
+    range.insertNode(zws)
+  }
+  return zws
+}
+
+function collapseToAnchor(surface: HTMLElement, zws: Text): void {
+  const next = surface.ownerDocument.createRange()
+  next.setStart(zws, zws.data.length)
+  next.collapse(true)
+  setSelectionRange(surface, next)
+}
+
 /**
  * Toggle an inline mark (`bold`, `italic`, `underline`, `strike`, `code`)
  * cleanly using pure W3C Range / DOM transactions.
@@ -411,60 +437,7 @@ export function toggleMark(surface: HTMLElement, range: Range, mark: InlineMark)
 
   if (range.collapsed) {
     const active = isMarkActive(surface, range, mark)
-
-    // Reuse existing pure zero-width anchor text node so toggling multiple marks
-    // (e.g. Bold then Italic) composes cleanly: `<strong><em>\u200B</em></strong>`.
-    if (range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR) {
-      const zws = range.startContainer as Text
-      if (active) {
-        isolateNodeFromAncestor(zws, surface, el => matchesMarkElement(el, mark))
-      }
-      else {
-        const wrapper = doc.createElement(tagName)
-        zws.replaceWith(wrapper)
-        wrapper.appendChild(zws)
-      }
-      const next = doc.createRange()
-      next.setStart(zws, zws.data.length)
-      next.collapse(true)
-      setSelectionRange(surface, next)
-      return false
-    }
-
-    // Ensure caret is inside a block if surface is empty
-    if (range.startContainer === surface && surface.childNodes.length === 0) {
-      const p = ensureSurfaceBlock(surface)
-      range.setStart(p, 0)
-      range.collapse(true)
-    }
-
-    const zws = doc.createTextNode(ZERO_WIDTH_ANCHOR)
-    // Remove placeholder <br> inside an otherwise empty block
-    const block = findBlockElement(range.startContainer, surface)
-    if (block && block.childNodes.length === 1 && block.firstChild?.nodeName === 'BR') {
-      block.firstChild.remove()
-      range.setStart(block, 0)
-      range.collapse(true)
-    }
-
-    // If splitting an existing text node at caret offset
-    if (range.startContainer.nodeType === 3) {
-      const txt = range.startContainer as Text
-      if (range.startOffset === 0) {
-        txt.before(zws)
-      }
-      else if (range.startOffset >= txt.data.length) {
-        txt.after(zws)
-      }
-      else {
-        const tail = txt.splitText(range.startOffset)
-        tail.before(zws)
-      }
-    }
-    else {
-      range.insertNode(zws)
-    }
-
+    const zws = ensureCollapsedAnchor(surface, range)
     if (active) {
       isolateNodeFromAncestor(zws, surface, el => matchesMarkElement(el, mark))
     }
@@ -473,11 +446,7 @@ export function toggleMark(surface: HTMLElement, range: Range, mark: InlineMark)
       zws.replaceWith(wrapper)
       wrapper.appendChild(zws)
     }
-
-    const next = doc.createRange()
-    next.setStart(zws, zws.data.length)
-    next.collapse(true)
-    setSelectionRange(surface, next)
+    collapseToAnchor(surface, zws)
     return false
   }
 
@@ -604,40 +573,14 @@ export function applyFontSize(
 
   if (range.collapsed) {
     const baseSize = blockDefaultFontSize(range.startContainer, surface, defaultSize)
-    let zws: Text
-    if (range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR) {
-      zws = range.startContainer as Text
-    }
-    else {
-      const block = findBlockElement(range.startContainer, surface)
-      if (block && block.childNodes.length === 1 && block.firstChild?.nodeName === 'BR') {
-        block.firstChild.remove()
-        range.setStart(block, 0)
-        range.collapse(true)
-      }
-      zws = doc.createTextNode(ZERO_WIDTH_ANCHOR)
-      if (range.startContainer.nodeType === 3) {
-        const txt = range.startContainer as Text
-        if (range.startOffset === 0) txt.before(zws)
-        else if (range.startOffset >= txt.data.length) txt.after(zws)
-        else txt.splitText(range.startOffset).before(zws)
-      }
-      else {
-        range.insertNode(zws)
-      }
-    }
-
+    const zws = ensureCollapsedAnchor(surface, range)
     isolateNodeFromAncestor(zws, surface, el => isSizedSpan(el))
     if (targetSize !== baseSize) {
       const wrapper = createSizedSpan(doc, targetSize, inlineStyles)
       zws.replaceWith(wrapper)
       wrapper.appendChild(zws)
     }
-
-    const next = doc.createRange()
-    next.setStart(zws, zws.data.length)
-    next.collapse(true)
-    setSelectionRange(surface, next)
+    collapseToAnchor(surface, zws)
     return false
   }
 
@@ -661,6 +604,88 @@ export function applyFontSize(
 }
 
 // ---------------------------------------------------------------------------
+// Font Family
+// ---------------------------------------------------------------------------
+
+function isFontFamilySpan(node: Node | null): node is HTMLSpanElement {
+  if (!node || node.nodeType !== 1 || (node as HTMLElement).tagName !== 'SPAN') return false
+  const el = node as HTMLSpanElement
+  return el.hasAttribute('data-font-family') || Boolean(readFontFamilyFromClassList(el.classList)) || Boolean(el.style.fontFamily)
+}
+
+function spanFontFamily(el: HTMLElement): string | null {
+  const data = (el.getAttribute('data-font-family') || '').trim().toLowerCase()
+  if (data && SAFE_FONT_ID_RE.test(data)) return data
+  return readFontFamilyFromClassList(el.classList) || (el.style?.fontFamily ? matchCssFontFamily(el.style.fontFamily) : null)
+}
+
+function resolveNodeFontFamily(
+  node: Node | null,
+  surface: HTMLElement,
+  defaultFamily: string = DEFAULT_FONT_FAMILY,
+): string {
+  let cur: Node | null = node?.nodeType === 3 ? node.parentNode : node
+  while (cur && cur !== surface) {
+    if (cur.nodeType === 1) {
+      const explicit = spanFontFamily(cur as HTMLElement)
+      if (explicit) return explicit
+    }
+    cur = cur.parentNode
+  }
+  return defaultFamily
+}
+
+function readFontFamilyState(
+  surface: HTMLElement,
+  range: Range | null,
+  defaultFamily: string = DEFAULT_FONT_FAMILY,
+): string | null {
+  if (!isRangeInSurface(range, surface)) return defaultFamily
+  if (range.collapsed) {
+    return resolveNodeFontFamily(getCollapsedTarget(range), surface, defaultFamily)
+  }
+
+  const targets = getEffectiveSlices(range)
+  if (targets.length === 0) {
+    return resolveNodeFontFamily(range.startContainer, surface, defaultFamily)
+  }
+
+  const firstFamily = resolveNodeFontFamily(targets[0]!.node, surface, defaultFamily)
+  const uniform = targets.every(item => resolveNodeFontFamily(item.node, surface, defaultFamily) === firstFamily)
+  return uniform ? firstFamily : null
+}
+
+function createFontFamilySpan(
+  doc: Document,
+  family: string,
+  stack: string | undefined,
+  inlineStyles: boolean = true,
+): HTMLSpanElement {
+  const span = doc.createElement('span')
+  span.setAttribute('data-font-family', family)
+  if (inlineStyles && stack) span.style.fontFamily = stack
+  return span
+}
+
+export function applyFontFamily(
+  surface: HTMLElement,
+  range: Range,
+  targetFamily: string,
+  defaultFamily: string = DEFAULT_FONT_FAMILY,
+  stack?: string,
+  inlineStyles: boolean = true,
+): boolean {
+  const cleanTarget = targetFamily.trim().toLowerCase()
+  if (!SAFE_FONT_ID_RE.test(cleanTarget)) return false
+  return applyInlineWrapper(
+    surface,
+    range,
+    isFontFamilySpan,
+    cleanTarget === defaultFamily ? null : doc => createFontFamilySpan(doc, cleanTarget, stack, inlineStyles),
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Text Color & Highlight
 // ---------------------------------------------------------------------------
 
@@ -673,23 +698,14 @@ function applyInlineWrapper(
   const doc = surface.ownerDocument
 
   if (range.collapsed) {
-    const zws = range.startContainer.nodeType === 3 && (range.startContainer as Text).data === ZERO_WIDTH_ANCHOR
-      ? (range.startContainer as Text)
-      : (() => {
-          const marker = doc.createTextNode(ZERO_WIDTH_ANCHOR)
-          range.insertNode(marker)
-          return marker
-        })()
+    const zws = ensureCollapsedAnchor(surface, range)
     isolateNodeFromAncestor(zws, surface, predicate)
     if (createWrapper) {
       const wrap = createWrapper(doc)
       zws.replaceWith(wrap)
       wrap.appendChild(zws)
     }
-    const next = doc.createRange()
-    next.setStart(zws, zws.data.length)
-    next.collapse(true)
-    setSelectionRange(surface, next)
+    collapseToAnchor(surface, zws)
     return false
   }
 
@@ -1485,7 +1501,7 @@ export function extractToc(surface: HTMLElement): TocItem[] {
 export function readSelectionFormatState(
   surface: HTMLElement,
   range: Range | null,
-  options: { defaultFontSize: number, canUndo: boolean, canRedo: boolean, fullscreen?: boolean, sourceView?: boolean },
+  options: { defaultFontSize: number, defaultFontFamily?: string, canUndo: boolean, canRedo: boolean, fullscreen?: boolean, sourceView?: boolean },
 ): SelectionFormatState {
   const inSurface = isRangeInSurface(range, surface)
   const activeRange = inSurface ? range : null
@@ -1499,6 +1515,7 @@ export function readSelectionFormatState(
   const superscript = isMarkActive(surface, activeRange, 'superscript')
 
   const { fontSize, stepBase } = readFontSizeState(surface, activeRange, options.defaultFontSize)
+  const fontFamily = readFontFamilyState(surface, activeRange, options.defaultFontFamily ?? DEFAULT_FONT_FAMILY)
 
   let block: BlockType = 'p'
   let calloutType: CalloutType | null = null
@@ -1559,6 +1576,7 @@ export function readSelectionFormatState(
     highlight,
     fontSize,
     fontSizeStepBase: stepBase,
+    fontFamily,
     inTable,
     canUndo: options.canUndo,
     canRedo: options.canRedo,

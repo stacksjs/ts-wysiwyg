@@ -5,11 +5,32 @@
  * @module ts-wysiwyg/markdown
  */
 
+export interface FontFamilyOption {
+  /** Stable lowercase slug stored in `data-font-family` and `{font:<id>}...{/font}` (e.g. `'sans'`, `'serif'`, `'mono'`). */
+  id: string
+  /** Display label shown in the toolbar font picker. */
+  label: string
+  /** CSS `font-family` stack applied when `inlineStyles !== false`. */
+  stack: string
+}
+
 export const ZERO_WIDTH_ANCHOR: string = '\u200B'
 export const FONT_SIZES: readonly [12, 14, 16, 18, 20, 24, 30, 36] = [12, 14, 16, 18, 20, 24, 30, 36] as const
 export const DEFAULT_FONT_SIZE: number = 18
 
-const CLASS_TO_SIZE: Record<string, number> = {
+export const FONT_FAMILIES: readonly FontFamilyOption[] = [
+  { id: 'sans', label: 'Sans', stack: 'ui-sans-serif, system-ui, -apple-system, sans-serif' },
+  { id: 'serif', label: 'Serif', stack: 'Charter, Cambria, Georgia, serif' },
+  { id: 'georgia', label: 'Georgia', stack: 'Georgia, Times, serif' },
+  { id: 'palatino', label: 'Palatino', stack: '\'Iowan Old Style\', Palatino, Georgia, serif' },
+  { id: 'mono', label: 'Mono', stack: 'ui-monospace, Menlo, Consolas, monospace' },
+] as const
+export const DEFAULT_FONT_FAMILY: string = 'sans'
+
+export const SAFE_FONT_ID_RE: RegExp = /^[a-z0-9-]+$/
+const FONT_CLASS_RE = /^font-(?:blog-)?(sans|serif|georgia|palatino|mono)$/
+
+export const CLASS_TO_SIZE: Record<string, number> = {
   'text-xs': 12,
   'text-sm': 14,
   'text-base': 16,
@@ -20,17 +41,34 @@ const CLASS_TO_SIZE: Record<string, number> = {
   'text-4xl': 36,
 }
 
+export function readFontFamilyFromClassList(classList: DOMTokenList | undefined): string | null {
+  if (!classList) return null
+  for (const cls of classList) {
+    const m = FONT_CLASS_RE.exec(cls)
+    if (m) return m[1]!
+  }
+  return null
+}
+
+const DEFAULT_FAMILY_STACKS: Record<string, string> = Object.fromEntries(FONT_FAMILIES.map(f => [f.id, f.stack]))
+
 export interface ToMarkdownOptions {
   bullet?: '-' | '*' | '+'
   emphasis?: '_' | '*'
   fontSizes?: boolean
   defaultFontSize?: number
+  fontFamilies?: boolean
+  defaultFontFamily?: string
 }
 
 export interface FromMarkdownOptions {
   fontSizes?: boolean
   defaultFontSize?: number
-  /** Emit inline `style="..."` attributes on font-size spans & aligned cells. Set `false` under strict `style-src 'self'` CSP. Default `true`. */
+  fontFamilies?: boolean
+  defaultFontFamily?: string
+  /** Map of font family slug to CSS `font-family` stack used when `inlineStyles !== false`. */
+  fontFamilyStacks?: Readonly<Record<string, string>>
+  /** Emit inline `style="..."` attributes on font spans & aligned cells. Set `false` under strict `style-src 'self'` CSP. Default `true`. */
   inlineStyles?: boolean
 }
 
@@ -73,12 +111,24 @@ function wrap(text: string, open: string, close: string = open): string {
   return s === e ? text : `${text.slice(0, s)}${open}${text.slice(s, e)}${close}${text.slice(e)}`
 }
 
-function readInlineStyle(el: HTMLElement): { bold: -1 | 0 | 1, italic: -1 | 0 | 1, strike: 0 | 1, size: number | null } {
+export function matchCssFontFamily(raw: string): string | null {
+  const s = raw.toLowerCase()
+  if (/mono|menlo|consolas|courier/.test(s)) return 'mono'
+  if (/iowan|palatino|antiqua/.test(s)) return 'palatino'
+  if (/georgia|times/.test(s)) return 'georgia'
+  if (/charter|cambria|garamond|serif/.test(s) && !s.includes('sans-serif')) return 'serif'
+  if (/sans-serif|geist|inter|arial|helvetica|system-ui/.test(s)) return 'sans'
+  return null
+}
+
+function readInlineStyle(el: HTMLElement): { bold: -1 | 0 | 1, italic: -1 | 0 | 1, strike: 0 | 1, size: number | null, family: string | null } {
   const style = el.getAttribute('style') || ''
   let bold: -1 | 0 | 1 = 0
   let italic: -1 | 0 | 1 = 0
   let strike: 0 | 1 = 0
   let size: number | null = Number.parseInt(el.getAttribute('data-font-size') || '', 10) || null
+  const rawFamily = (el.getAttribute('data-font-family') || '').trim().toLowerCase()
+  let family: string | null = SAFE_FONT_ID_RE.test(rawFamily) ? rawFamily : null
 
   if (!size && el.classList) {
     for (const cls of el.classList) {
@@ -88,6 +138,7 @@ function readInlineStyle(el: HTMLElement): { bold: -1 | 0 | 1, italic: -1 | 0 | 
       }
     }
   }
+  if (!family) family = readFontFamilyFromClassList(el.classList)
 
   if (style) {
     const wm = /font-weight\s*:\s*([^;]+)/i.exec(style)
@@ -106,14 +157,23 @@ function readInlineStyle(el: HTMLElement): { bold: -1 | 0 | 1, italic: -1 | 0 | 
       const fm = /font-size\s*:\s*(\d+(?:\.\d+)?)px/i.exec(style)
       if (fm) size = Math.round(Number.parseFloat(fm[1]!))
     }
+    if (!family) {
+      const fam = /font-family\s*:\s*([^;]+)/i.exec(style)
+      if (fam) family = matchCssFontFamily(fam[1]!)
+    }
   }
 
-  return { bold, italic, strike, size }
+  return { bold, italic, strike, size, family }
 }
 
 /** Strip `{size:N}` / `{/size}` font-size markers from Markdown text. */
 export function stripFontSizeMarkers(text: string): string {
   return text.replace(/\{size:\d+\}|\{\/size\}/g, '')
+}
+
+/** Strip `{font:id}` / `{/font}` font-family markers from Markdown text. */
+export function stripFontFamilyMarkers(text: string): string {
+  return text.replace(/\{font:[a-z0-9-]+\}|\{\/font\}/g, '')
 }
 
 /** Whether an HTML string represents an empty editor surface. */
@@ -128,6 +188,8 @@ export function toMarkdown(source: string | HTMLElement, options: ToMarkdownOpti
   const emphasis = options.emphasis || '_'
   const emitSizes = options.fontSizes !== false
   const defaultSize = options.defaultFontSize ?? DEFAULT_FONT_SIZE
+  const emitFamilies = options.fontFamilies !== false
+  const defaultFamily = options.defaultFontFamily ?? DEFAULT_FONT_FAMILY
 
   let root: HTMLElement
   if (typeof source === 'string') {
@@ -150,6 +212,7 @@ export function toMarkdown(source: string | HTMLElement, options: ToMarkdownOpti
     if (st.strike === 1) out = wrap(out, '~~')
     if ((tagBold && st.bold !== -1) || (!tagBold && st.bold === 1)) out = wrap(out, '**')
     if (emitSizes && st.size && st.size !== defaultSize) out = wrap(out, `{size:${st.size}}`, '{/size}')
+    if (emitFamilies && st.family && st.family !== defaultFamily) out = wrap(out, `{font:${st.family}}`, '{/font}')
     return out
   }
 
@@ -285,11 +348,12 @@ export function toMarkdown(source: string | HTMLElement, options: ToMarkdownOpti
     .trim()
     .replace(new RegExp(HARD_BREAK, 'g'), '  ')
 
-  if (emitSizes && md.includes('{size:')) {
+  if ((emitSizes && md.includes('{size:')) || (emitFamilies && md.includes('{font:'))) {
     let prev = ''
     while (md !== prev) {
       prev = md
-      md = md.replace(/(\*\*|_|~~)(\{size:\d+\})([\s\S]*?)(\{\/size\})\1/g, '$2$1$3$1$4')
+      if (emitSizes) md = md.replace(/(\*\*|_|~~)(\{size:\d+\})([\s\S]*?)(\{\/size\})\1/g, '$2$1$3$1$4')
+      if (emitFamilies) md = md.replace(/(\*\*|_|~~)(\{font:[a-z0-9-]+\})([\s\S]*?)(\{\/font\})\1/g, '$2$1$3$1$4')
     }
   }
 
@@ -298,7 +362,16 @@ export function toMarkdown(source: string | HTMLElement, options: ToMarkdownOpti
 
 const safeHref = (url: string): string => (/^(?:javascript|vbscript|data):/i.test(url.trim()) ? '' : url.trim())
 
-function renderInline(text: string, emitSizes: boolean, defaultSize: number, inlineStyles: boolean): string {
+interface InlineRenderContext {
+  emitSizes: boolean
+  defaultSize: number
+  emitFamilies: boolean
+  defaultFamily: string
+  familyStacks: Readonly<Record<string, string>>
+  inlineStyles: boolean
+}
+
+function renderInline(text: string, ctx: InlineRenderContext): string {
   const tokens: string[] = []
   const stash = (html: string): string => `\u0001${tokens.push(html) - 1}\u0002`
 
@@ -310,23 +383,34 @@ function renderInline(text: string, emitSizes: boolean, defaultSize: number, inl
     })
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, href: string) => {
       const h = safeHref(href.replace(/%28/g, '(').replace(/%29/g, ')'))
-      const rendered = renderInline(label, emitSizes, defaultSize, inlineStyles)
+      const rendered = renderInline(label, ctx)
       return h ? stash(`<a href="${escHtml(h)}">${rendered}</a>`) : rendered
     })
 
   out = escHtml(decodeEntities(out)).replace(/\\([\\*_`[\]~#>])/g, '$1')
 
-  if (emitSizes && out.includes('{size:')) {
-    const re = /\{size:(\d+)\}((?:(?!\{size:\d+\}|\{\/size\})[\s\S])*?)\{\/size\}/g
+  if ((ctx.emitSizes && out.includes('{size:')) || (ctx.emitFamilies && out.includes('{font:'))) {
+    const sizeRe = /\{size:(\d+)\}((?:(?!\{size:\d+\}|\{\/size\})[\s\S])*?)\{\/size\}/g
+    const fontRe = /\{font:([a-z0-9-]+)\}((?:(?!\{font:[a-z0-9-]+\}|\{\/font\})[\s\S])*?)\{\/font\}/g
     let prev = ''
     while (out !== prev) {
       prev = out
-      out = out.replace(re, (_m, raw: string, inner: string) => {
-        const size = Number.parseInt(raw, 10)
-        if (!Number.isFinite(size) || size === defaultSize) return inner
-        const styleAttr = inlineStyles ? ` style="font-size: ${size}px"` : ''
-        return `<span data-font-size="${size}"${styleAttr}>${inner}</span>`
-      })
+      if (ctx.emitSizes && out.includes('{size:')) {
+        out = out.replace(sizeRe, (_m, raw: string, inner: string) => {
+          const size = Number.parseInt(raw, 10)
+          if (!Number.isFinite(size) || size === ctx.defaultSize) return inner
+          const styleAttr = ctx.inlineStyles ? ` style="font-size: ${size}px"` : ''
+          return `<span data-font-size="${size}"${styleAttr}>${inner}</span>`
+        })
+      }
+      if (ctx.emitFamilies && out.includes('{font:')) {
+        out = out.replace(fontRe, (_m, family: string, inner: string) => {
+          if (!SAFE_FONT_ID_RE.test(family) || family === ctx.defaultFamily) return inner
+          const stack = ctx.familyStacks[family]
+          const styleAttr = ctx.inlineStyles && stack ? ` style="font-family: ${escHtml(stack)}"` : ''
+          return `<span data-font-family="${family}"${styleAttr}>${inner}</span>`
+        })
+      }
     }
   }
 
@@ -346,9 +430,15 @@ const splitRow = (line: string): string[] =>
 
 /** Convert Markdown to clean semantic HTML suitable for `ts-wysiwyg`. */
 export function fromMarkdown(markdown: string, options: FromMarkdownOptions = {}): string {
-  const emitSizes = options.fontSizes !== false
-  const defaultSize = options.defaultFontSize ?? DEFAULT_FONT_SIZE
   const inlineStyles = options.inlineStyles !== false
+  const ctx: InlineRenderContext = {
+    emitSizes: options.fontSizes !== false,
+    defaultSize: options.defaultFontSize ?? DEFAULT_FONT_SIZE,
+    emitFamilies: options.fontFamilies !== false,
+    defaultFamily: options.defaultFontFamily ?? DEFAULT_FONT_FAMILY,
+    familyStacks: options.fontFamilyStacks ?? DEFAULT_FAMILY_STACKS,
+    inlineStyles,
+  }
   const normalized = markdown.replace(/\r\n?/g, '\n').trim()
   if (!normalized) return ''
 
@@ -386,7 +476,7 @@ export function fromMarkdown(markdown: string, options: FromMarkdownOptions = {}
     const heading = /^(#{1,6})\s+(.+)$/.exec(line)
     if (heading) {
       const lvl = heading[1]!.length
-      blocks.push(`<h${lvl}>${renderInline(heading[2]!.replace(/\s+#+\s*$/, '').trim(), emitSizes, defaultSize, inlineStyles)}</h${lvl}>`)
+      blocks.push(`<h${lvl}>${renderInline(heading[2]!.replace(/\s+#+\s*$/, '').trim(), ctx)}</h${lvl}>`)
       i++
       continue
     }
@@ -397,7 +487,7 @@ export function fromMarkdown(markdown: string, options: FromMarkdownOptions = {}
       const body: string[][] = []
       for (i += 2; i < lines.length && lines[i]!.includes('|') && lines[i]!.trim(); i++) body.push(splitRow(lines[i]!))
       const cell = (tag: string, v: string, idx: number): string =>
-        `<${tag}${aligns[idx] && inlineStyles ? ` style="text-align: ${aligns[idx]}"` : ''}>${renderInline(v, emitSizes, defaultSize, inlineStyles)}</${tag}>`
+        `<${tag}${aligns[idx] && inlineStyles ? ` style="text-align: ${aligns[idx]}"` : ''}>${renderInline(v, ctx)}</${tag}>`
       blocks.push(`<table><thead><tr>${heads.map((h, idx) => cell('th', h, idx)).join('')}</tr></thead><tbody>${body.map(r => `<tr>${heads.map((_, idx) => cell('td', r[idx] || '', idx)).join('')}</tr>`).join('')}</tbody></table>`)
       continue
     }
@@ -423,10 +513,10 @@ export function fromMarkdown(markdown: string, options: FromMarkdownOptions = {}
         i++
         if (isTask) {
           const checked = m[1]!.toLowerCase() === 'x'
-          items.push(`<li data-checked="${checked}"><input type="checkbox"${checked ? ' checked' : ''}><span>${renderInline(m[2]!, emitSizes, defaultSize, inlineStyles)}</span></li>`)
+          items.push(`<li data-checked="${checked}"><input type="checkbox"${checked ? ' checked' : ''}><span>${renderInline(m[2]!, ctx)}</span></li>`)
         }
         else {
-          items.push(`<li>${renderInline(m[1]!, emitSizes, defaultSize, inlineStyles)}</li>`)
+          items.push(`<li>${renderInline(m[1]!, ctx)}</li>`)
         }
       }
       blocks.push(isTask ? `<ul data-task-list="true">${items.join('')}</ul>` : isOl ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`)
@@ -437,7 +527,7 @@ export function fromMarkdown(markdown: string, options: FromMarkdownOptions = {}
     while (i < lines.length && lines[i]!.trim() && !/^(?:`{3,}|~{3,}|#{1,6}\s|\s*>|\s*(?:[-*+]|\d+\.)\s|(?:\s*[-*_]\s*){3,}$)/.test(lines[i]!)) {
       pLines.push(lines[i++]!)
     }
-    blocks.push(`<p>${renderInline(pLines.join('\n'), emitSizes, defaultSize, inlineStyles)}</p>`)
+    blocks.push(`<p>${renderInline(pLines.join('\n'), ctx)}</p>`)
   }
 
   return blocks.join('')

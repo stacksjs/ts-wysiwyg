@@ -25,7 +25,7 @@ describe('bundle size (#1896)', () => {
 
   it('ships a compact dist/ directory well under the old 872 KB footprint', () => {
     const bytes = totalBytes(distDir)
-    expect(bytes).toBeLessThan(500 * 1024)
+    expect(bytes).toBeLessThan(520 * 1024)
   })
 
   it('deduplicates MediumEditor when a consumer imports both root and ./stx entrypoints', async () => {
@@ -89,7 +89,7 @@ describe('bundle size (#1896)', () => {
     }
   })
 
-  it('deduplicates WysiwygEditor when importing ./wysiwyg + ./stx mountWysiwyg (< 30 KB gzip) and excludes legacy MediumEditor', async () => {
+  it('deduplicates WysiwygEditor when importing ./wysiwyg + ./stx mountWysiwyg (< 32 KB gzip) and excludes legacy MediumEditor', async () => {
     const virtualEntry = join(root, 'dist/.wysiwyg-stx-check.js')
     await Bun.write(
       virtualEntry,
@@ -110,7 +110,7 @@ describe('bundle size (#1896)', () => {
       const gzipped = Bun.gzipSync(Buffer.from(code))
       expect(code).not.toContain('data-medium-editor-element')
       expect((code.match(/data-wysiwyg-editor/g) || []).length).toBeLessThanOrEqual(2)
-      expect(gzipped.byteLength).toBeLessThan(30 * 1024)
+      expect(gzipped.byteLength).toBeLessThan(32 * 1024)
     }
     finally {
       await Bun.file(virtualEntry).delete().catch(() => {})
